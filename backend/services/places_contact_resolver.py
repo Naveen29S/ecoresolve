@@ -1,8 +1,9 @@
-"""Google Maps Places API (New) resolver, website contact-email parser, and verified civic directory."""
+"""Google Maps Places API (New), Geocoding/Geolocation APIs, website contact parser, and civic directory."""
 
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from pathlib import Path
@@ -11,6 +12,8 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
+
+logger = logging.getLogger(__name__)
 
 from config import (
     AMBIGUOUS_INSTITUTION_TYPES,
@@ -29,6 +32,9 @@ from services.pg_directory_service import find_pg_match
 PLACES_FIELD_MASK = (
     "places.id,places.displayName,places.formattedAddress,"
     "places.primaryType,places.nationalPhoneNumber,places.websiteUri,places.location"
+)
+PLACE_DETAILS_FIELD_MASK = (
+    "id,displayName,formattedAddress,primaryType,nationalPhoneNumber,websiteUri,location"
 )
 
 EMAIL_REGEX = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -244,7 +250,7 @@ def _match_ward_directory(
     address: str = "",
     lat: Optional[float] = None,
     lng: Optional[float] = None,
-) -> Dict[str, Any]:
+) -> Optional[Dict[str, Any]]:
     wards = directory.get("municipal_wards", [])
     pin_match = re.search(r"\b(\d{6})\b", address or "")
     if pin_match:
@@ -265,11 +271,12 @@ def _match_ward_directory(
                 best_ward = ward
         if best_ward and best_dist <= 25.0:
             return best_ward
+        return None
 
     for ward in wards:
         if ward.get("ward_id") == "WARD-DEFAULT":
             return ward
-    return wards[0]
+    return wards[0] if wards else None
 
 
 def _default_authority(venue_name: str, sector: ServiceSector, ward: Optional[Dict[str, Any]] = None) -> str:
@@ -298,6 +305,8 @@ def _build_response_from_fields(
     secondary_emails: Optional[List[str]] = None,
     additional_phones: Optional[List[PhoneEntry]] = None,
     from_cache: bool = False,
+    maps_api_active: bool = False,
+    maps_error: Optional[str] = None,
     candidates: Optional[List[PlaceCandidate]] = None,
 ) -> PlaceResolveResponse:
     esc = resolve_escalation_channel(service_sector, venue_type, "")
@@ -324,6 +333,8 @@ def _build_response_from_fields(
         escalation_url=esc["escalation_url"],
         escalation_helpline=esc["helpline"],
         from_cache=from_cache,
+        maps_api_active=maps_api_active,
+        maps_error=maps_error,
         candidates=candidates or [],
     )
 
@@ -461,7 +472,7 @@ def _resolve_from_directory(
             if dist < nearest_km:
                 nearest_km = dist
                 nearest = venue
-        if nearest and nearest_km <= 3.0:
+        if nearest and nearest_km <= 0.25:
             matched_venue = nearest
             best_score = 0.8
 
@@ -483,30 +494,33 @@ def _resolve_from_directory(
             ward_name=matched_venue.get("ward_name"),
         )
 
-    # Synthetic heuristic fallback for any custom location query when offline
     display_name = (query or "").strip() or f"Location ({lat:.4f}, {lng:.4f})"
     sector, venue_type = classify_sector_and_venue_type("", display_name, display_name)
     ward = _match_ward_directory(directory, display_name, lat, lng)
-    resolved_lat = lat if lat is not None else ward["lat"]
-    resolved_lng = lng if lng is not None else ward["lng"]
+    resolved_lat = lat if lat is not None else (ward["lat"] if ward else 13.0067)
+    resolved_lng = lng if lng is not None else (ward["lng"] if ward else 80.2206)
     slug = re.sub(r"[^a-z0-9]+", "", display_name.lower())[:20] or "venue"
 
     if sector == "public":
         return _build_response_from_fields(
-            place_id=place_id or f"ChIJ_offline_{slug}",
+            place_id=place_id or f"LOC_{slug}",
             venue_name=display_name,
-            formatted_address=f"{display_name}, {ward['corporation']}, Chennai",
+            formatted_address=(
+                f"{display_name}, {ward['corporation']}, Chennai"
+                if ward and lat is None
+                else display_name
+            ),
             primary_type="civic_structure",
             service_sector="public",
             venue_type=venue_type,
             lat=resolved_lat,
             lng=resolved_lng,
-            official_phone=ward["official_phone"],
-            official_email=ward["official_email"],
-            website_uri=ward["website_uri"],
-            contact_source="official_directory_ward_fallback",
+            official_phone=ward["official_phone"] if ward else "112 / Municipal Helpline",
+            official_email=ward["official_email"] if ward else None,
+            website_uri=ward["website_uri"] if ward else None,
+            contact_source="official_directory_ward_fallback" if ward else "not_found_manual_entry_required",
             assigned_authority=_default_authority(display_name, "public", ward),
-            ward_name=ward["ward_name"],
+            ward_name=ward["ward_name"] if ward else None,
         )
 
     return _build_response_from_fields(
@@ -526,6 +540,140 @@ def _resolve_from_directory(
     )
 
 
+async def _reverse_geocode_google(
+    lat: float,
+    lng: float,
+    api_key: str,
+    client: httpx.AsyncClient,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Call Google Maps Geocoding API to turn GPS coordinates into a real street address."""
+    try:
+        resp = await client.get(
+            "https://maps.googleapis.com/maps/api/geocode/json",
+            params={"latlng": f"{lat},{lng}", "key": api_key},
+        )
+        if resp.status_code != 200:
+            return None, f"Google Geocoding HTTP {resp.status_code}"
+        data = resp.json()
+        status = data.get("status")
+        if status != "OK" or not data.get("results"):
+            err_msg = data.get("error_message") or status or "No geocoding results"
+            return None, f"Google Geocoding: {err_msg}"
+
+        top = data["results"][0]
+        formatted = top.get("formatted_address") or f"Location ({lat:.4f}, {lng:.4f})"
+        components = top.get("address_components") or []
+        short_parts: List[str] = []
+        for comp in components:
+            types = set(comp.get("types") or [])
+            if types & {"premise", "point_of_interest", "establishment", "route", "sublocality_level_1"}:
+                short_parts.append(comp.get("long_name", ""))
+                if len(short_parts) >= 2:
+                    break
+        venue_name = ", ".join(p for p in short_parts if p) or formatted.split(",")[0].strip()
+        types_list = top.get("types") or ["street_address"]
+        return {
+            "place_id": top.get("place_id") or f"GEO_{lat:.4f}_{lng:.4f}",
+            "venue_name": venue_name,
+            "formatted_address": formatted,
+            "primary_type": types_list[0],
+        }, None
+    except Exception as exc:
+        return None, f"Google Geocoding request failed: {exc}"
+
+
+async def _reverse_geocode_nominatim(
+    lat: float,
+    lng: float,
+    client: httpx.AsyncClient,
+) -> Optional[Dict[str, str]]:
+    """Zero-key OpenStreetMap Nominatim reverse geocoding when GOOGLE_MAPS_API_KEY is unset."""
+    try:
+        resp = await client.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={"format": "jsonv2", "lat": f"{lat}", "lon": f"{lng}", "zoom": "17"},
+            headers={"User-Agent": "EcoResolve-CivicPlatform/1.0"},
+        )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        addr = data.get("address") or {}
+        display = data.get("display_name")
+        if not display:
+            return None
+        name_parts = [
+            data.get("name"),
+            addr.get("road"),
+            addr.get("neighbourhood") or addr.get("suburb"),
+            addr.get("city") or addr.get("town") or addr.get("state_district"),
+        ]
+        short = ", ".join(dict.fromkeys([p for p in name_parts if p]))[:90] or display.split(",")[0].strip()
+        return {
+            "venue_name": short,
+            "formatted_address": display,
+            "primary_type": str(data.get("type") or "route"),
+        }
+    except Exception:
+        return None
+
+
+async def geolocate_current_device(
+    settings: Optional[Settings] = None,
+    http_client: Optional[httpx.AsyncClient] = None,
+) -> Dict[str, Any]:
+    """Fallback geolocation via Google Maps Geolocation API or IP lookup when browser GPS fails."""
+    cfg = settings or get_settings()
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=6.0, follow_redirects=True)
+    try:
+        if cfg.google_maps_api_key:
+            try:
+                resp = await client.post(
+                    f"https://www.googleapis.com/geolocation/v1/geolocate?key={cfg.google_maps_api_key}",
+                    json={"considerIp": True},
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    loc = data.get("location") or {}
+                    if "lat" in loc and "lng" in loc:
+                        return {
+                            "lat": float(loc["lat"]),
+                            "lng": float(loc["lng"]),
+                            "accuracy_meters": float(data.get("accuracy") or 2000.0),
+                            "source": "google_geolocation_api",
+                            "city": None,
+                        }
+                else:
+                    logger.warning("Google Geolocation API HTTP %s: %s", resp.status_code, resp.text[:200])
+            except Exception as exc:
+                logger.warning("Google Geolocation API error: %s", exc)
+
+        try:
+            ip_resp = await client.get(
+                "https://ipapi.co/json/",
+                headers={"User-Agent": "EcoResolve/1.0"},
+            )
+            if ip_resp.status_code == 200:
+                ip_data = ip_resp.json()
+                if ip_data.get("latitude") is not None and ip_data.get("longitude") is not None:
+                    return {
+                        "lat": float(ip_data["latitude"]),
+                        "lng": float(ip_data["longitude"]),
+                        "accuracy_meters": 5000.0,
+                        "source": "ip_geolocation",
+                        "city": ip_data.get("city"),
+                    }
+        except Exception as exc:
+            logger.warning("IP geolocation fallback failed: %s", exc)
+
+        raise RuntimeError(
+            "Unable to determine location automatically. Allow browser location permission or configure GOOGLE_MAPS_API_KEY in .env."
+        )
+    finally:
+        if owns_client:
+            await client.aclose()
+
+
 async def resolve_place(
     query: Optional[str] = None,
     lat: Optional[float] = None,
@@ -536,154 +684,255 @@ async def resolve_place(
     http_client: Optional[httpx.AsyncClient] = None,
     bypass_cache: bool = False,
 ) -> PlaceResolveResponse:
-    """Resolve venue details, sector, phone, and official email via Places API (New) or directory fallback."""
+    """Resolve venue details, sector, phone, and official email via Google Maps APIs or directory."""
     cfg = settings or get_settings()
+    maps_active = bool(cfg.google_maps_api_key and not cfg.demo_mode)
+    maps_error: Optional[str] = None
 
-    pg_match = await find_pg_match(query=query, db_path=db_path)
-    if pg_match:
-        return _build_response_from_fields(
-            place_id=pg_match.id,
-            venue_name=pg_match.pg_name,
-            formatted_address=pg_match.address,
-            primary_type="hostel",
-            service_sector="private",
-            venue_type="private_hostel_pg",
-            lat=lat if lat is not None else (12.9012 if "sholinganallur" in pg_match.address.lower() else 13.0067),
-            lng=lng if lng is not None else (80.2279 if "sholinganallur" in pg_match.address.lower() else 80.2206),
-            official_phone=pg_match.primary_phone,
-            additional_phones=pg_match.additional_phones,
-            official_email=pg_match.owner_email,
-            website_uri=pg_match.website_or_blog_url or pg_match.google_maps_url,
-            contact_source="pg_directory",
-            assigned_authority=f"{pg_match.pg_name} Management",
-            from_cache=False,
-        )
+    if query:
+        pg_match = await find_pg_match(query=query, db_path=db_path)
+        if pg_match:
+            return _build_response_from_fields(
+                place_id=pg_match.id,
+                venue_name=pg_match.pg_name,
+                formatted_address=pg_match.address,
+                primary_type="hostel",
+                service_sector="private",
+                venue_type="private_hostel_pg",
+                lat=lat if lat is not None else (12.9012 if "sholinganallur" in pg_match.address.lower() else 13.0067),
+                lng=lng if lng is not None else (80.2279 if "sholinganallur" in pg_match.address.lower() else 80.2206),
+                official_phone=pg_match.primary_phone,
+                additional_phones=pg_match.additional_phones,
+                official_email=pg_match.owner_email,
+                website_uri=pg_match.website_or_blog_url or pg_match.google_maps_url,
+                contact_source="pg_directory",
+                assigned_authority=f"{pg_match.pg_name} Management",
+                from_cache=False,
+                maps_api_active=maps_active,
+            )
 
-    if not bypass_cache:
+    if not bypass_cache and (query or place_id):
         cached = await _get_cached(place_id, query, db_path)
         if cached:
+            cached.maps_api_active = maps_active
             return cached
 
     directory = _load_directory(cfg.official_directory_path)
 
-    if not cfg.demo_mode and cfg.google_maps_api_key:
+    if maps_active:
         owns_client = http_client is None
         client = http_client or httpx.AsyncClient(timeout=8.0, follow_redirects=True)
         try:
-            headers = {
-                "Content-Type": "application/json",
-                "X-Goog-Api-Key": cfg.google_maps_api_key,
-                "X-Goog-FieldMask": PLACES_FIELD_MASK,
-            }
-            if query:
-                payload: Dict[str, Any] = {"textQuery": query, "maxResultCount": 5}
-                if lat is not None and lng is not None:
-                    payload["locationBias"] = {
-                        "circle": {
-                            "center": {"latitude": lat, "longitude": lng},
-                            "radius": 5000.0,
-                        }
-                    }
-                endpoint = "https://places.googleapis.com/v1/places:searchText"
-            else:
-                payload = {
-                    "locationRestriction": {
-                        "circle": {
-                            "center": {"latitude": lat, "longitude": lng},
-                            "radius": 500.0,
-                        }
-                    },
-                    "maxResultCount": 5,
+            places: List[Dict[str, Any]] = []
+            if place_id and not query and not place_id.startswith(("LOC_", "GEO_", "PG-", "ChIJ_")):
+                detail_headers = {
+                    "Content-Type": "application/json",
+                    "X-Goog-Api-Key": cfg.google_maps_api_key,
+                    "X-Goog-FieldMask": PLACE_DETAILS_FIELD_MASK,
                 }
-                endpoint = "https://places.googleapis.com/v1/places:searchNearby"
+                d_resp = await client.get(
+                    f"https://places.googleapis.com/v1/places/{place_id}",
+                    headers=detail_headers,
+                )
+                if d_resp.status_code == 200:
+                    places = [d_resp.json()]
+                else:
+                    maps_error = f"Google Place Details returned HTTP {d_resp.status_code}"
+            elif query or (lat is not None and lng is not None):
+                headers = {
+                    "Content-Type": "application/json",
+                    "X-Goog-Api-Key": cfg.google_maps_api_key,
+                    "X-Goog-FieldMask": PLACES_FIELD_MASK,
+                }
+                if query:
+                    payload: Dict[str, Any] = {"textQuery": query, "maxResultCount": 8}
+                    if lat is not None and lng is not None:
+                        payload["locationBias"] = {
+                            "circle": {
+                                "center": {"latitude": lat, "longitude": lng},
+                                "radius": 5000.0,
+                            }
+                        }
+                    endpoint = "https://places.googleapis.com/v1/places:searchText"
+                else:
+                    payload = {
+                        "locationRestriction": {
+                            "circle": {
+                                "center": {"latitude": lat, "longitude": lng},
+                                "radius": 500.0,
+                            }
+                        },
+                        "rankPreference": "DISTANCE",
+                        "maxResultCount": 8,
+                    }
+                    endpoint = "https://places.googleapis.com/v1/places:searchNearby"
 
-            resp = await client.post(endpoint, headers=headers, json=payload)
-            if resp.status_code == 200:
-                places = resp.json().get("places", [])
-                if places:
-                    primary = places[0]
-                    p_id = primary.get("id") or place_id or "ChIJ_places_resolved"
-                    name = (primary.get("displayName") or {}).get("text") or (query or "Resolved Venue")
-                    addr = primary.get("formattedAddress") or "Address unavailable"
-                    ptype = primary.get("primaryType") or "point_of_interest"
-                    phone = primary.get("nationalPhoneNumber")
-                    website = primary.get("websiteUri")
-                    loc = primary.get("location") or {}
-                    r_lat = float(loc.get("latitude", lat if lat is not None else 13.0067))
-                    r_lng = float(loc.get("longitude", lng if lng is not None else 80.2206))
+                resp = await client.post(endpoint, headers=headers, json=payload)
+                if resp.status_code == 200:
+                    places = resp.json().get("places", [])
+                else:
+                    try:
+                        err_json = resp.json()
+                        err_detail = err_json.get("error", {}).get("message") or resp.text[:160]
+                    except Exception:
+                        err_detail = resp.text[:160]
+                    maps_error = f"Google Places API error ({resp.status_code}): {err_detail}"
+                    logger.warning("%s", maps_error)
 
-                    sector, vtype = classify_sector_and_venue_type(ptype, name, addr)
-                    emails = await extract_emails_from_website(website, http_client=client)
-                    ward = _match_ward_directory(directory, addr, r_lat, r_lng) if sector == "public" else None
+            if places:
+                primary = places[0]
+                p_id = primary.get("id") or place_id or "ChIJ_places_resolved"
+                name = (primary.get("displayName") or {}).get("text") or (query or "Resolved Venue")
+                addr = primary.get("formattedAddress") or "Address unavailable"
+                ptype = primary.get("primaryType") or "point_of_interest"
+                phone = primary.get("nationalPhoneNumber")
+                website = primary.get("websiteUri")
+                loc = primary.get("location") or {}
+                r_lat = float(loc.get("latitude", lat if lat is not None else 13.0067))
+                r_lng = float(loc.get("longitude", lng if lng is not None else 80.2206))
 
-                    if emails:
-                        primary_email = emails[0]
-                        secondary = emails[1:4]
-                        source = "google_places_and_website_parser"
-                    elif sector == "public" and ward:
-                        primary_email = ward["official_email"]
-                        phone = phone or ward["official_phone"]
-                        secondary = [ward["water_board_email"], ward["electricity_email"]]
-                        source = "google_places_and_ward_directory"
-                    elif website:
-                        host = urlparse(website).netloc.lower().removeprefix("www.")
-                        primary_email = f"support@{host}" if host else None
-                        secondary = []
-                        source = "google_places_domain_fallback"
-                    else:
-                        primary_email = None
-                        secondary = []
-                        source = "google_places_phone_only"
+                sector, vtype = classify_sector_and_venue_type(ptype, name, addr)
+                emails = await extract_emails_from_website(website, http_client=client)
+                ward = _match_ward_directory(directory, addr, r_lat, r_lng) if sector == "public" else None
 
-                    candidates: List[PlaceCandidate] = []
-                    for c in places[:5]:
-                        c_name = (c.get("displayName") or {}).get("text") or ""
-                        c_addr = c.get("formattedAddress") or ""
-                        c_ptype = c.get("primaryType") or "point_of_interest"
-                        c_sec, c_vtype = classify_sector_and_venue_type(c_ptype, c_name, c_addr)
-                        c_loc = c.get("location") or {}
-                        candidates.append(
-                            PlaceCandidate(
-                                place_id=c.get("id", ""),
-                                venue_name=c_name,
-                                formatted_address=c_addr,
-                                primary_type=c_ptype,
-                                service_sector=c_sec,
-                                venue_type=c_vtype,
-                                lat=float(c_loc.get("latitude", r_lat)),
-                                lng=float(c_loc.get("longitude", r_lng)),
-                                official_phone=c.get("nationalPhoneNumber"),
-                                website_uri=c.get("websiteUri"),
-                            )
+                if emails:
+                    primary_email = emails[0]
+                    secondary = emails[1:4]
+                    source = "google_places_and_website_parser"
+                elif sector == "public" and ward:
+                    primary_email = ward["official_email"]
+                    phone = phone or ward["official_phone"]
+                    secondary = [ward["water_board_email"], ward["electricity_email"]]
+                    source = "google_places_and_ward_directory"
+                elif website:
+                    host = urlparse(website).netloc.lower().removeprefix("www.")
+                    primary_email = f"support@{host}" if host else None
+                    secondary = []
+                    source = "google_places_domain_fallback"
+                else:
+                    primary_email = None
+                    secondary = []
+                    source = "google_places_phone_only"
+
+                candidates: List[PlaceCandidate] = []
+                for c in places[:8]:
+                    c_name = (c.get("displayName") or {}).get("text") or ""
+                    c_addr = c.get("formattedAddress") or ""
+                    c_ptype = c.get("primaryType") or "point_of_interest"
+                    c_sec, c_vtype = classify_sector_and_venue_type(c_ptype, c_name, c_addr)
+                    c_loc = c.get("location") or {}
+                    candidates.append(
+                        PlaceCandidate(
+                            place_id=c.get("id", ""),
+                            venue_name=c_name,
+                            formatted_address=c_addr,
+                            primary_type=c_ptype,
+                            service_sector=c_sec,
+                            venue_type=c_vtype,
+                            lat=float(c_loc.get("latitude", r_lat)),
+                            lng=float(c_loc.get("longitude", r_lng)),
+                            official_phone=c.get("nationalPhoneNumber"),
+                            website_uri=c.get("websiteUri"),
                         )
-
-                    resolved = _build_response_from_fields(
-                        place_id=p_id,
-                        venue_name=name,
-                        formatted_address=addr,
-                        primary_type=ptype,
-                        service_sector=sector,
-                        venue_type=vtype,
-                        lat=r_lat,
-                        lng=r_lng,
-                        official_phone=phone,
-                        official_email=primary_email,
-                        website_uri=website,
-                        contact_source=source,
-                        assigned_authority=_default_authority(name, sector, ward),
-                        ward_name=ward["ward_name"] if ward else None,
-                        secondary_emails=secondary,
-                        from_cache=False,
-                        candidates=candidates,
                     )
+
+                resolved = _build_response_from_fields(
+                    place_id=p_id,
+                    venue_name=name,
+                    formatted_address=addr,
+                    primary_type=ptype,
+                    service_sector=sector,
+                    venue_type=vtype,
+                    lat=r_lat,
+                    lng=r_lng,
+                    official_phone=phone,
+                    official_email=primary_email,
+                    website_uri=website,
+                    contact_source=source,
+                    assigned_authority=_default_authority(name, sector, ward),
+                    ward_name=ward["ward_name"] if ward else None,
+                    secondary_emails=secondary,
+                    from_cache=False,
+                    maps_api_active=True,
+                    maps_error=maps_error,
+                    candidates=candidates,
+                )
+                if query:
                     await _cache_result(resolved, query, db_path)
-                    return resolved
-        except Exception:
-            pass
+                return resolved
+
+            # Reverse-geocode GPS coordinates if searchNearby returned zero places
+            if lat is not None and lng is not None and not query:
+                geo, geo_err = await _reverse_geocode_google(lat, lng, cfg.google_maps_api_key, client)
+                if geo_err and not maps_error:
+                    maps_error = geo_err
+                if geo:
+                    addr = geo["formatted_address"]
+                    ward = _match_ward_directory(directory, addr, lat, lng)
+                    return _build_response_from_fields(
+                        place_id=geo["place_id"],
+                        venue_name=geo["venue_name"],
+                        formatted_address=addr,
+                        primary_type=geo["primary_type"],
+                        service_sector="public",
+                        venue_type="public_road",
+                        lat=lat,
+                        lng=lng,
+                        official_phone=ward["official_phone"] if ward else "112 / Municipal Helpline",
+                        official_email=ward["official_email"] if ward else None,
+                        website_uri=ward["website_uri"] if ward else None,
+                        contact_source="google_geocoding_api",
+                        assigned_authority=_default_authority(geo["venue_name"], "public", ward),
+                        ward_name=ward["ward_name"] if ward else None,
+                        maps_api_active=True,
+                        maps_error=maps_error,
+                    )
+        except Exception as exc:
+            maps_error = f"Google Maps lookup failed: {exc}"
+            logger.warning("%s", maps_error)
         finally:
             if owns_client:
                 await client.aclose()
 
     fallback = _resolve_from_directory(directory, query, lat, lng, place_id)
-    await _cache_result(fallback, query, db_path)
+    if (
+        not maps_active
+        and not query
+        and lat is not None
+        and lng is not None
+        and fallback.venue_contact.contact_source != "official_directory"
+    ):
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)
+        try:
+            osm = await _reverse_geocode_nominatim(lat, lng, client)
+            if osm:
+                addr = osm["formatted_address"]
+                ward = _match_ward_directory(directory, addr, lat, lng)
+                fallback = _build_response_from_fields(
+                    place_id=f"GPS_{lat:.4f}_{lng:.4f}",
+                    venue_name=osm["venue_name"],
+                    formatted_address=addr,
+                    primary_type=osm["primary_type"],
+                    service_sector="public",
+                    venue_type="public_road",
+                    lat=lat,
+                    lng=lng,
+                    official_phone=ward["official_phone"] if ward else "112 / Municipal Helpline",
+                    official_email=ward["official_email"] if ward else None,
+                    website_uri=ward["website_uri"] if ward else None,
+                    contact_source="gps_openstreetmap_geocode",
+                    assigned_authority=_default_authority(osm["venue_name"], "public", ward),
+                    ward_name=ward["ward_name"] if ward else None,
+                    maps_api_active=False,
+                    maps_error=maps_error,
+                )
+        finally:
+            if owns_client:
+                await client.aclose()
+
+    fallback.maps_api_active = maps_active
+    fallback.maps_error = maps_error
+    if query:
+        await _cache_result(fallback, query, db_path)
     return fallback

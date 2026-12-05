@@ -30,12 +30,15 @@ import ManualPgModal from "@/components/ManualPgModal";
 import PgComplaintModal from "@/components/PgComplaintModal";
 import {
   downloadEvidencePackPdf,
+  fetchBackendHealth,
   fetchPgs,
+  geolocateCurrentDevice,
   resolvePlace,
   submitIssue,
   type BoundingBoxDetection,
   type IssueCreateResponse,
   type PgDirectoryEntry,
+  type PlaceCandidate,
   type PlaceResolveResponse,
 } from "@/lib/api";
 
@@ -45,6 +48,8 @@ export default function PhotoTriageForm() {
   const [resolvedPlace, setResolvedPlace] = useState<PlaceResolveResponse | null>(null);
   const [placeLive, setPlaceLive] = useState(true);
   const [resolvingPlace, setResolvingPlace] = useState(false);
+  const [mapsConfigured, setMapsConfigured] = useState<boolean | null>(null);
+  const [locationStatus, setLocationStatus] = useState<string | null>(null);
 
   const [description, setDescription] = useState("");
   const [reporterName, setReporterName] = useState("Student / Citizen Reporter");
@@ -82,6 +87,11 @@ export default function PhotoTriageForm() {
 
   useEffect(() => {
     void fetchPgs().then((res) => setSavedPgs(res.data.pgs));
+    void fetchBackendHealth().then((h) => {
+      if (h.ok) {
+        setMapsConfigured(h.google_maps_configured);
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -129,9 +139,14 @@ export default function PhotoTriageForm() {
     setPhotoPreviewUrl(URL.createObjectURL(file));
   };
 
-  const handleLookupPlace = async (overrideQuery?: string, lat?: number, lng?: number) => {
-    const q = (overrideQuery ?? placeQuery).trim();
-    if (!q && (lat === undefined || lng === undefined)) return;
+  const handleLookupPlace = async (
+    overrideQuery?: string,
+    lat?: number,
+    lng?: number,
+    options?: { placeId?: string; forceUpdateQuery?: boolean; bypassCache?: boolean }
+  ) => {
+    const q = (overrideQuery !== undefined ? overrideQuery : placeQuery).trim();
+    if (!q && !options?.placeId && (lat === undefined || lng === undefined)) return;
     setResolvingPlace(true);
     setSubmitError(null);
     try {
@@ -139,10 +154,20 @@ export default function PhotoTriageForm() {
         query: q || undefined,
         lat,
         lng,
+        place_id: options?.placeId,
+        bypass_cache: options?.bypassCache,
       });
-      setResolvedPlace(res.data);
+      setResolvedPlace((prev) => {
+        if (options?.placeId && prev?.candidates?.length && !res.data.candidates?.length) {
+          return { ...res.data, candidates: prev.candidates };
+        }
+        return res.data;
+      });
       setPlaceLive(res.isLive);
-      if (!placeQuery && res.data.venue_name) {
+      if (res.data.maps_api_active !== undefined) {
+        setMapsConfigured(res.data.maps_api_active);
+      }
+      if ((options?.forceUpdateQuery || !placeQuery.trim()) && res.data.venue_name) {
         setPlaceQuery(res.data.venue_name);
       }
     } catch (err) {
@@ -152,20 +177,68 @@ export default function PhotoTriageForm() {
     }
   };
 
+  const handleSelectCandidate = (cand: PlaceCandidate) => {
+    setPlaceQuery(cand.venue_name);
+    setLocationStatus(`Selected nearby place: ${cand.venue_name}`);
+    void handleLookupPlace(cand.venue_name, cand.lat, cand.lng, {
+      placeId: cand.place_id || undefined,
+      forceUpdateQuery: true,
+    });
+  };
+
   const handleUseGps = () => {
+    setSubmitError(null);
+    setLocationStatus("Detecting your current location...");
+    setResolvingPlace(true);
+
+    const runNetworkGeolocateFallback = async (gpsReason: string) => {
+      try {
+        setLocationStatus(`${gpsReason} Checking Google Maps / network location...`);
+        const geo = await geolocateCurrentDevice();
+        const label =
+          geo.source === "google_geolocation_api"
+            ? "Location found via Google Maps Geolocation API"
+            : `Approximate network location${geo.city ? ` (${geo.city})` : ""} — allow device GPS for exact street accuracy`;
+        setLocationStatus(label);
+        await handleLookupPlace("", geo.lat, geo.lng, {
+          forceUpdateQuery: true,
+          bypassCache: true,
+        });
+      } catch (err) {
+        setLocationStatus(null);
+        setSubmitError(
+          err instanceof Error
+            ? `${gpsReason} ${err.message}`
+            : `${gpsReason} Enable browser location access or type your venue name above.`
+        );
+        setResolvingPlace(false);
+      }
+    };
+
     if (typeof navigator !== "undefined" && navigator.geolocation) {
-      setResolvingPlace(true);
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          void handleLookupPlace("", pos.coords.latitude, pos.coords.longitude);
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          setLocationStatus(`Device GPS detected (${lat.toFixed(4)}, ${lng.toFixed(4)}) — looking up nearby Google Maps places...`);
+          void handleLookupPlace("", lat, lng, {
+            forceUpdateQuery: true,
+            bypassCache: true,
+          });
         },
-        () => {
-          void handleLookupPlace("", 13.0109, 80.2354);
+        (geoErr) => {
+          const reason =
+            geoErr.code === 1
+              ? "Browser location permission was blocked."
+              : geoErr.code === 3
+              ? "Device GPS timed out."
+              : "Device GPS is unavailable.";
+          void runNetworkGeolocateFallback(reason);
         },
-        { timeout: 5000 }
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
       );
     } else {
-      void handleLookupPlace("", 13.0109, 80.2354);
+      void runNetworkGeolocateFallback("Device geolocation is not supported in this browser.");
     }
   };
 
@@ -364,6 +437,53 @@ export default function PhotoTriageForm() {
               <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
                 Search any place via Google Maps / civic directory, tap &ldquo;Use My Location&rdquo;, or click &ldquo;+ Add PG / Hostel Manually&rdquo; to save owner numbers &amp; email.
               </p>
+            )}
+
+            {locationStatus && (
+              <p className="mt-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-1.5 text-[11px] font-medium text-blue-800 dark:border-blue-500/30 dark:bg-blue-950/35 dark:text-blue-200">
+                {locationStatus}
+              </p>
+            )}
+
+            {mapsConfigured === false && (
+              <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200">
+                <strong>Google Maps API key not set in backend .env yet:</strong> add{" "}
+                <code>GOOGLE_MAPS_API_KEY</code> (with Places API (New), Geocoding &amp; Geolocation APIs enabled) to{" "}
+                <code>D:\Ecoresolve\.env</code> so &ldquo;Use My Location&rdquo; pulls live nearby venues, verified phone numbers &amp; websites.
+              </p>
+            )}
+
+            {resolvedPlace?.maps_error && (
+              <p className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-300">
+                Google Maps API notice: {resolvedPlace.maps_error}
+              </p>
+            )}
+
+            {resolvedPlace?.candidates && resolvedPlace.candidates.length > 1 && (
+              <div className="mt-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                <p className="mb-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Nearby Google Maps places ({resolvedPlace.candidates.length}) — pick the exact spot:
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {resolvedPlace.candidates.map((cand) => {
+                    const active = cand.place_id === resolvedPlace.place_id;
+                    return (
+                      <button
+                        key={cand.place_id || cand.venue_name}
+                        type="button"
+                        onClick={() => handleSelectCandidate(cand)}
+                        className={`rounded-xl border px-2.5 py-1 text-left text-[11px] font-medium transition ${
+                          active
+                            ? "border-blue-500 bg-blue-50 text-blue-800 dark:border-blue-400 dark:bg-blue-500/20 dark:text-blue-200"
+                            : "border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+                        }`}
+                      >
+                        {cand.venue_name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
 
@@ -567,6 +687,8 @@ export default function PhotoTriageForm() {
                 formattedAddress={resolvedPlace.formatted_address}
                 venueType={resolvedPlace.venue_type}
                 placeId={resolvedPlace.place_id}
+                lat={resolvedPlace.lat}
+                lng={resolvedPlace.lng}
                 assignedAuthority={resolvedPlace.assigned_authority}
                 venueContact={resolvedPlace.venue_contact}
                 escalationPortal={resolvedPlace.escalation_portal}

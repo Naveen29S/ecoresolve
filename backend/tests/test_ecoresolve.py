@@ -1037,5 +1037,64 @@ async def test_pg_directory_extract_contact_whatsapp_call_and_evidence_pack_pdf(
     assert pdf_res.content.startswith(b"%PDF-")
 
 
+@pytest.mark.asyncio
+async def test_google_geocoding_fallback_and_geolocate_api_mock(tmp_path: Path):
+    from db.database import init_db
+    from services.places_contact_resolver import geolocate_current_device
+
+    db_file = tmp_path / "geo_fallback.db"
+    await init_db(db_file)
+
+    def geo_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "places.googleapis.com" and str(request.url).endswith(":searchNearby"):
+            return httpx.Response(200, json={"places": []})
+        if request.url.host == "maps.googleapis.com" and request.url.path == "/maps/api/geocode/json":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "OK",
+                    "results": [
+                        {
+                            "place_id": "ChIJ_geo_street_123",
+                            "formatted_address": "14 Gandhi Rd, Guindy, Chennai, Tamil Nadu 600032",
+                            "types": ["route"],
+                            "address_components": [
+                                {"long_name": "Gandhi Road", "types": ["route"]},
+                                {"long_name": "Guindy", "types": ["sublocality_level_1"]},
+                            ],
+                        }
+                    ],
+                },
+            )
+        if request.url.host == "www.googleapis.com" and request.url.path == "/geolocation/v1/geolocate":
+            return httpx.Response(
+                200,
+                json={"location": {"lat": 13.0085, "lng": 80.2211}, "accuracy": 140.0},
+            )
+        return httpx.Response(404)
+
+    cfg = Settings(demo_mode=False, google_maps_api_key="fake-maps-key", database_path=db_file)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(geo_handler)) as mock_http:
+        geo = await geolocate_current_device(settings=cfg, http_client=mock_http)
+        assert geo["source"] == "google_geolocation_api"
+        assert geo["lat"] == pytest.approx(13.0085)
+
+        resolved = await resolve_place(
+            lat=geo["lat"],
+            lng=geo["lng"],
+            db_path=db_file,
+            settings=cfg,
+            http_client=mock_http,
+            bypass_cache=True,
+        )
+
+    assert resolved.maps_api_active is True
+    assert resolved.venue_contact.contact_source == "google_geocoding_api"
+    assert "Gandhi Road" in resolved.venue_name
+    assert resolved.service_sector == "public"
+    assert resolved.venue_contact.official_phone == "1913"
+
+
+
 
 

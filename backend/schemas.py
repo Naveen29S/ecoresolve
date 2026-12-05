@@ -165,7 +165,17 @@ class PlaceResolveResponse(BaseModel):
     escalation_url: str
     escalation_helpline: str
     from_cache: bool = False
+    maps_api_active: bool = False
+    maps_error: Optional[str] = None
     candidates: List[PlaceCandidate] = Field(default_factory=list)
+
+
+class GeolocateResponse(BaseModel):
+    lat: float
+    lng: float
+    accuracy_meters: Optional[float] = None
+    source: str
+    city: Optional[str] = None
 
 
 class DispatchLinks(BaseModel):

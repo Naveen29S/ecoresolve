@@ -217,7 +217,23 @@ export interface PlaceResolveResponse {
   escalation_url: string;
   escalation_helpline: string;
   from_cache: boolean;
+  maps_api_active?: boolean;
+  maps_error?: string | null;
   candidates: PlaceCandidate[];
+}
+
+export interface BackendHealthInfo {
+  ok: boolean;
+  google_maps_configured: boolean;
+  gemini_configured: boolean;
+}
+
+export interface GeolocateResult {
+  lat: number;
+  lng: number;
+  accuracy_meters?: number | null;
+  source: string;
+  city?: string | null;
 }
 
 export interface DispatchRecord {
@@ -359,6 +375,39 @@ export async function checkBackendHealth(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export async function fetchBackendHealth(): Promise<BackendHealthInfo> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/health`, { cache: "no-store" });
+    if (!res.ok) {
+      return { ok: false, google_maps_configured: false, gemini_configured: false };
+    }
+    const data = await res.json();
+    return {
+      ok: true,
+      google_maps_configured: Boolean(data.google_maps_configured),
+      gemini_configured: Boolean(data.gemini_configured),
+    };
+  } catch {
+    return { ok: false, google_maps_configured: false, gemini_configured: false };
+  }
+}
+
+export async function geolocateCurrentDevice(): Promise<GeolocateResult> {
+  const res = await apiRequest(`${API_BASE_URL}/api/places/geolocate`, {
+    method: "POST",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({
+      detail: "Unable to determine your location automatically.",
+    }));
+    throw new Error(
+      err.detail || "Unable to determine your location automatically."
+    );
+  }
+  return res.json();
 }
 
 export function buildMediaUrl(path?: string | null): string | null {
@@ -504,12 +553,14 @@ export async function resolvePlace(params: {
   lat?: number;
   lng?: number;
   place_id?: string;
+  bypass_cache?: boolean;
 }): Promise<ApiResult<PlaceResolveResponse>> {
   const qs = new URLSearchParams();
   if (params.query) qs.set("query", params.query);
   if (params.lat !== undefined) qs.set("lat", String(params.lat));
   if (params.lng !== undefined) qs.set("lng", String(params.lng));
   if (params.place_id) qs.set("place_id", params.place_id);
+  if (params.bypass_cache) qs.set("bypass_cache", "true");
 
   const res = await apiRequest(
     `${API_BASE_URL}/api/places/resolve?${qs.toString()}`,

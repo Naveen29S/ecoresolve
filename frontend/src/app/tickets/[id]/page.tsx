@@ -442,6 +442,8 @@ export default function TicketDetailPage() {
               formattedAddress={ticket.location.formatted_address}
               venueType={ticket.venue_type}
               placeId={ticket.location.place_id}
+              lat={ticket.location.lat}
+              lng={ticket.location.lng}
               assignedAuthority={ticket.assigned_authority}
               venueContact={ticket.venue_contact}
               escalationPortal={ticket.dispatch.escalation_portal}

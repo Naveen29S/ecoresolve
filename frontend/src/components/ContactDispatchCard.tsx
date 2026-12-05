@@ -31,6 +31,8 @@ interface ContactDispatchCardProps {
   formattedAddress: string;
   venueType: string;
   placeId: string;
+  lat?: number;
+  lng?: number;
   assignedAuthority: string;
   venueContact: VenueContact;
   escalationPortal: string;
@@ -52,6 +54,8 @@ export default function ContactDispatchCard({
   venueName,
   formattedAddress,
   venueType,
+  lat,
+  lng,
   assignedAuthority,
   venueContact,
   escalationPortal,
@@ -147,6 +151,20 @@ export default function ContactDispatchCard({
               <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
               Map Location Verified
             </span>
+            {lat !== undefined && lng !== undefined && (
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/80 px-2.5 py-1 font-mono text-[10px] font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-200"
+              >
+                <MapPin className="h-3 w-3" />
+                <span>
+                  {lat.toFixed(4)}, {lng.toFixed(4)}
+                </span>
+                <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            )}
             <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-600 dark:bg-slate-950 dark:text-slate-300">
               Handled by:{" "}
               <strong className="text-slate-900 dark:text-white">
@@ -154,6 +172,17 @@ export default function ContactDispatchCard({
               </strong>
             </span>
           </div>
+          {lat !== undefined && lng !== undefined && (
+            <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-950">
+              <iframe
+                title={`Google Map location for ${venueName}`}
+                src={`https://maps.google.com/maps?q=${lat},${lng}&z=16&output=embed`}
+                loading="lazy"
+                className="h-36 w-full border-0"
+                referrerPolicy="no-referrer-when-downgrade"
+              />
+            </div>
+          )}
         </div>
 
         {/* Contact Grid */}

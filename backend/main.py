@@ -46,6 +46,7 @@ from schemas import (
     EmailDraftResponse,
     ExtractContactRequest,
     ExtractContactResponse,
+    GeolocateResponse,
     IssueCreatePayload,
     IssueCreateResponse,
     LoginRequest,
@@ -89,7 +90,7 @@ from services.pg_directory_service import (
     extract_contacts_from_url,
     list_pgs,
 )
-from services.places_contact_resolver import resolve_place
+from services.places_contact_resolver import geolocate_current_device, resolve_place
 from services.sla_engine import (
     compute_sla_deadline,
     evaluate_sla_breaches,
@@ -163,6 +164,8 @@ def create_app(
                 "supabase" if (cfg.supabase_url and cfg.supabase_service_key) else "local"
             ),
             "email_backend": "resend" if cfg.resend_api_key else ("smtp" if cfg.smtp_host else "log"),
+            "google_maps_configured": bool(cfg.google_maps_api_key),
+            "gemini_configured": bool(cfg.gemini_api_key),
             "total_tickets": len(tickets),
         }
 
@@ -199,6 +202,7 @@ def create_app(
         lat: Optional[float] = Query(default=None),
         lng: Optional[float] = Query(default=None),
         place_id: Optional[str] = Query(default=None),
+        bypass_cache: bool = Query(default=False),
     ):
         if not query and not place_id and (lat is None or lng is None):
             raise HTTPException(
@@ -211,7 +215,16 @@ def create_app(
             lng=lng,
             place_id=place_id,
             db_path=app.state.db_path,
+            bypass_cache=bypass_cache,
         )
+
+    @app.post("/api/places/geolocate", response_model=GeolocateResponse)
+    async def geolocate_endpoint():
+        try:
+            data = await geolocate_current_device()
+            return GeolocateResponse(**data)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @app.post("/api/issues", response_model=IssueCreateResponse, status_code=201)
     async def create_issue_endpoint(request: Request):

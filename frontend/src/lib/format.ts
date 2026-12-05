@@ -85,11 +85,17 @@ export function formatVenueTypeLabel(venueType: string): string {
 export function formatContactSourceLabel(source: string): string {
   switch (source) {
     case "google_places_and_website_parser":
-      return "Verified via Maps & Venue Website";
+      return "Verified via Google Maps & Website";
     case "google_places_and_ward_directory":
-      return "Verified via Maps & City Directory";
+      return "Verified via Google Maps & City Directory";
     case "google_places_domain_fallback":
       return "Matched via Venue Website";
+    case "google_places_phone_only":
+      return "Verified via Google Maps (Phone)";
+    case "google_geocoding_api":
+      return "Verified via Google Maps Street Address";
+    case "gps_openstreetmap_geocode":
+      return "Resolved via Device GPS Address";
     case "pg_directory":
       return "Saved PG / Hostel Directory";
     case "official_directory":
