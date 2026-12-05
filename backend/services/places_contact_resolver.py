@@ -23,7 +23,8 @@ from config import (
     resolve_escalation_channel,
 )
 from db.database import get_connection, now_ist_iso
-from schemas import PlaceCandidate, PlaceResolveResponse, ServiceSector, VenueContact
+from schemas import PhoneEntry, PlaceCandidate, PlaceResolveResponse, ServiceSector, VenueContact
+from services.pg_directory_service import find_pg_match
 
 PLACES_FIELD_MASK = (
     "places.id,places.displayName,places.formattedAddress,"
@@ -295,6 +296,7 @@ def _build_response_from_fields(
     assigned_authority: str,
     ward_name: Optional[str] = None,
     secondary_emails: Optional[List[str]] = None,
+    additional_phones: Optional[List[PhoneEntry]] = None,
     from_cache: bool = False,
     candidates: Optional[List[PlaceCandidate]] = None,
 ) -> PlaceResolveResponse:
@@ -310,6 +312,7 @@ def _build_response_from_fields(
         lng=lng,
         venue_contact=VenueContact(
             official_phone=official_phone,
+            additional_phones=additional_phones or [],
             official_email=official_email,
             website_uri=website_uri,
             contact_source=contact_source,
@@ -535,6 +538,27 @@ async def resolve_place(
 ) -> PlaceResolveResponse:
     """Resolve venue details, sector, phone, and official email via Places API (New) or directory fallback."""
     cfg = settings or get_settings()
+
+    pg_match = await find_pg_match(query=query, db_path=db_path)
+    if pg_match:
+        return _build_response_from_fields(
+            place_id=pg_match.id,
+            venue_name=pg_match.pg_name,
+            formatted_address=pg_match.address,
+            primary_type="hostel",
+            service_sector="private",
+            venue_type="private_hostel_pg",
+            lat=12.9012 if "sholinganallur" in pg_match.address.lower() else 13.0067,
+            lng=80.2279 if "sholinganallur" in pg_match.address.lower() else 80.2206,
+            official_phone=pg_match.primary_phone,
+            additional_phones=pg_match.additional_phones,
+            official_email=pg_match.owner_email,
+            website_uri=pg_match.website_or_blog_url or pg_match.google_maps_url,
+            contact_source="pg_directory",
+            assigned_authority=f"{pg_match.pg_name} Management",
+            from_cache=False,
+        )
+
     if not bypass_cache:
         cached = await _get_cached(place_id, query, db_path)
         if cached:

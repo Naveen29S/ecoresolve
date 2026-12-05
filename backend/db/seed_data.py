@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from config import IST, SLA_HOURS_BY_PRIORITY, resolve_escalation_channel
 from db.database import create_notification, get_connection, init_db, insert_report_row, insert_ticket_row
+from services.pg_directory_service import ensure_pg_seed
 
 
 def _iso(dt: datetime) -> str:
@@ -580,10 +581,13 @@ def _build_seed_tickets(now: datetime) -> List[Dict[str, Any]]:
 
 
 async def seed_database(db_path: Optional[Path] = None) -> int:
-    """Initialize schema and seed 12 dual-sector tickets if database is empty."""
+    """Initialize schema, ensure PG directory samples exist, and seed 12 dual-sector tickets if empty."""
     await init_db(db_path)
     conn = await get_connection(db_path)
     try:
+        await ensure_pg_seed(conn)
+        await conn.commit()
+
         cursor = await conn.execute("SELECT COUNT(*) AS cnt FROM tickets")
         row = await cursor.fetchone()
         if row and row["cnt"] > 0:

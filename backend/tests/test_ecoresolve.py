@@ -498,8 +498,10 @@ def test_auth_login_ai_email_draft_and_smtp_photo_attachment(client: TestClient)
     assert "naveen.reporter@gmail.com" in msg["From"]
     assert msg["To"] == "support@sunrisepg-demo.in"
     attachments = list(msg.iter_attachments())
-    assert len(attachments) == 1
-    assert attachments[0].get_content_type().startswith("image/")
+    assert len(attachments) == 2
+    ctypes = [a.get_content_type() for a in attachments]
+    assert any(ct.startswith("image/") for ct in ctypes)
+    assert any(ct == "application/pdf" for ct in ctypes)
 
     # 4. Logout deletes session
     out_res = client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
@@ -640,9 +642,12 @@ async def test_resend_sdk_email_dispatch_with_photo_attachment(tmp_path):
     assert p["from"] == "EcoResolve Alerts <alerts@ecoresolve.in>"
     assert p["to"] == ["support@sunrisepg-demo.in"]
     assert "https://api.ecoresolve.example/uploads/leak.jpg" in p["html"]
-    assert len(p["attachments"]) == 1
+    assert len(p["attachments"]) == 2
     assert p["attachments"][0]["filename"] == "leak.jpg"
     assert p["attachments"][0]["content"] == list(fake_img)
+    assert p["attachments"][1]["filename"] == "ECO-2048-evidence-pack.pdf"
+    assert p["attachments"][1]["content_type"] == "application/pdf"
+    assert bytes(p["attachments"][1]["content"]).startswith(b"%PDF-")
 
 
 def test_role_login_venue_shield_and_naac_pdf_export(client: TestClient, monkeypatch):
@@ -695,6 +700,164 @@ def test_role_login_venue_shield_and_naac_pdf_export(client: TestClient, monkeyp
     monkeypatch.setenv("FRONTEND_URL", "https://ecoresolve.vercel.app/")
     s = Settings()
     assert "https://ecoresolve.vercel.app" in s.cors_origins
+
+
+@pytest.mark.asyncio
+async def test_supabase_bearer_token_verification_and_my_complaints(client: TestClient, tmp_path):
+    from db.database import get_connection
+    from services.auth_service import get_session_by_token
+
+    db_file = tmp_path / "supa_auth.db"
+    from db.database import init_db
+
+    await init_db(db_file)
+
+    def supa_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/v1/user" and request.headers.get("authorization") == "Bearer supa_jwt_123":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "supa-uuid-999",
+                    "email": "priya.pg@gmail.com",
+                    "user_metadata": {
+                        "full_name": "Priya Natarajan",
+                        "role": "PG / Shop Owner",
+                        "phone": "+91 98400 77889",
+                    },
+                    "created_at": "2026-12-05T10:00:00Z",
+                },
+            )
+        return httpx.Response(401, json={"error": "invalid"})
+
+    cfg = Settings(
+        supabase_url="https://demo.supabase.co",
+        supabase_service_key="service-role-key",
+        database_path=db_file,
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(supa_handler)) as mock_http:
+        sess = await get_session_by_token(
+            "Bearer supa_jwt_123", db_path=db_file, settings=cfg, http_client=mock_http
+        )
+    assert sess is not None
+    assert sess["email"] == "priya.pg@gmail.com"
+    assert sess["role"] == "PG / Shop Owner"
+    assert sess["auth_provider"] == "supabase"
+
+    conn = await get_connection(db_file)
+    try:
+        cur = await conn.execute("SELECT * FROM user_profiles WHERE id = ?", ("supa-uuid-999",))
+        prof = await cur.fetchone()
+        assert prof is not None
+        assert prof["email"] == "priya.pg@gmail.com"
+        assert prof["role"] == "PG / Shop Owner"
+    finally:
+        await conn.close()
+
+    # Submit complaint via TestClient with reporter_email and verify My Complaints filter
+    create_res = client.post(
+        "/api/issues",
+        json={
+            "description": "No drinking water purifier filter change in Hostel B.",
+            "query": "Aadhya Elite PG",
+            "reporter_name": "Priya Natarajan",
+            "reporter_email": "priya.pg@gmail.com",
+            "auto_dispatch": False,
+        },
+    )
+    assert create_res.status_code == 201
+    created = create_res.json()["ticket"]
+    assert created["reporter_email"] == "priya.pg@gmail.com"
+
+    mine_res = client.get("/api/tickets?reporter_email=priya.pg@gmail.com")
+    assert mine_res.status_code == 200
+    assert mine_res.json()["total"] == 1
+    assert mine_res.json()["tickets"][0]["ticket_id"] == created["ticket_id"]
+
+
+@pytest.mark.asyncio
+async def test_pg_directory_extract_contact_whatsapp_call_and_evidence_pack_pdf(client: TestClient):
+    # 1. Seeded Aadhya Elite PG in pg_directory
+    pgs_res = client.get("/api/pgs?q=Aadhya")
+    assert pgs_res.status_code == 200
+    pgs_data = pgs_res.json()
+    assert pgs_data["total"] >= 1
+    aadhya = pgs_data["pgs"][0]
+    assert aadhya["pg_name"] == "Aadhya Elite PG"
+    assert "74060" in (aadhya["primary_phone"] or "")
+    assert len(aadhya["additional_phones"]) >= 2
+
+    # 2. Extract multiple numbers, email, and WhatsApp links from pasted blogspot URL
+    from services.pg_directory_service import extract_contacts_from_url
+
+    blog_html = """
+    <html>
+      <head><title>Sri Lakshmi Men's Hostel - Sholinganallur</title></head>
+      <body>
+        <h1>Sri Lakshmi Men's Hostel</h1>
+        <p>Owner: +91 98405 11223 | Warden: 074060 63344 | Reception: +91 44 2450 9988</p>
+        <p>Email: contact@srilakshmipg.in</p>
+        <a href="https://wa.me/919840511223">WhatsApp Owner</a>
+      </body>
+    </html>
+    """
+
+    def blog_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=blog_html)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(blog_handler)) as mock_http:
+        extracted = await extract_contacts_from_url(
+            "https://srilakshmipg.blogspot.com", http_client=mock_http
+        )
+    assert "contact@srilakshmipg.in" in extracted.emails
+    assert len(extracted.phones) >= 3
+    assert any("wa.me/919840511223" in w for w in extracted.whatsapp_links)
+
+    # 3. Create manual PG via POST /api/pgs and verify /api/places/resolve returns additional_phones
+    new_pg_res = client.post(
+        "/api/pgs",
+        json={
+            "pg_name": "Sri Lakshmi Men's Hostel",
+            "address": "25 OMR Road, Sholinganallur, Chennai 600119",
+            "area": "Sholinganallur",
+            "owner_name": "Murugan",
+            "primary_phone": "+91 98405 11223",
+            "additional_phones": [{"label": "Warden", "number": "074060 63344"}],
+            "owner_email": "contact@srilakshmipg.in",
+            "website_or_blog_url": "https://srilakshmipg.blogspot.com",
+        },
+    )
+    assert new_pg_res.status_code == 201
+
+    resolved = client.get("/api/places/resolve?query=Sri%20Lakshmi%20Men%27s%20Hostel")
+    assert resolved.status_code == 200
+    vc = resolved.json()["venue_contact"]
+    assert vc["official_email"] == "contact@srilakshmipg.in"
+    assert vc["contact_source"] == "pg_directory"
+    assert len(vc["additional_phones"]) == 1
+
+    # 4. Multi-channel dispatch: WhatsApp link + Call Dispute + Evidence Pack PDF
+    wa_res = client.post(
+        "/api/tickets/ECO-2048/dispatch",
+        json={"channel": "whatsapp", "recipient_phone": "+91 74060 63344"},
+    )
+    assert wa_res.status_code == 200
+    wa_data = wa_res.json()
+    assert wa_data["delivery_status"] == "whatsapp_link_ready"
+    assert wa_data["whatsapp_link"].startswith("https://wa.me/917406063344?text=")
+    assert "evidence-pack.pdf" in wa_data["whatsapp_link"]
+
+    call_res = client.post(
+        "/api/tickets/ECO-2048/dispatch",
+        json={"channel": "call", "recipient_phone": "+91 74060 63344", "custom_message": "Owner did not pick up"},
+    )
+    assert call_res.status_code == 200
+    assert call_res.json()["delivery_status"] == "call_dispute_logged"
+
+    pdf_res = client.get("/api/tickets/ECO-2048/evidence-pack.pdf")
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers["content-type"].startswith("application/pdf")
+    assert pdf_res.content.startswith(b"%PDF-")
+
 
 
 

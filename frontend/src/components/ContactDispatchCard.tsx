@@ -1,10 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Globe,
   Landmark,
@@ -18,6 +20,7 @@ import {
 import type { ServiceSector, VenueContact } from "@/lib/api";
 import {
   formatContactSourceLabel,
+  formatHigherAuthorityAction,
   formatReadableDateTime,
   formatVenueTypeLabel,
 } from "@/lib/format";
@@ -64,6 +67,7 @@ export default function ContactDispatchCard({
   onEscalate,
   busyAction,
 }: ContactDispatchCardProps) {
+  const [showExtraNumbers, setShowExtraNumbers] = useState(false);
   const isPublic = sector === "public";
   const resolvedTel =
     telLink ||
@@ -73,6 +77,7 @@ export default function ContactDispatchCard({
   const resolvedMailto =
     mailtoLink ||
     (venueContact.official_email ? `mailto:${venueContact.official_email}` : null);
+  const extraPhones = venueContact.additional_phones || [];
 
   return (
     <div
@@ -167,10 +172,43 @@ export default function ContactDispatchCard({
                   href={resolvedTel}
                   className="rounded-lg border border-emerald-200 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-300"
                 >
-                  Call
+                  Call to Raise Dispute
                 </a>
               )}
             </div>
+            {extraPhones.length > 0 && (
+              <div className="mt-2 border-t border-slate-200/70 pt-2 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowExtraNumbers((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-300"
+                >
+                  <span>
+                    {showExtraNumbers
+                      ? "Hide extra numbers"
+                      : `Show more numbers (+${extraPhones.length})`}
+                  </span>
+                  {showExtraNumbers ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+                {showExtraNumbers && (
+                  <ul className="mt-1.5 space-y-1">
+                    {extraPhones.map((p) => (
+                      <li
+                        key={`${p.label}-${p.number}`}
+                        className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300"
+                      >
+                        <span>{p.label}</span>
+                        <span className="font-mono font-semibold">{p.number}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/75">
@@ -219,12 +257,12 @@ export default function ContactDispatchCard({
           </span>
         </div>
 
-        {/* Higher Escalation Authority */}
+        {/* Higher Authority Backup */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 dark:border-amber-500/25 dark:bg-amber-950/20">
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
               <ShieldAlert className="h-3.5 w-3.5" />
-              Government Helpdesk (If Ignored or Overdue)
+              Higher Authority Backup (If Ignored or Overdue)
             </p>
             <p className="mt-1 text-xs font-bold text-slate-900 dark:text-white">
               {escalationPortal}
@@ -267,7 +305,7 @@ export default function ContactDispatchCard({
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>
-                  {busyAction === "email" ? "Sending..." : "Send Official Email"}
+                  {busyAction === "email" ? "Sending..." : "Send Email with Attachment"}
                 </span>
               </button>
             )}
@@ -281,7 +319,7 @@ export default function ContactDispatchCard({
               >
                 <Phone className="h-3.5 w-3.5" />
                 <span>
-                  {busyAction === "call" ? "Calling..." : "Call Official Helpline"}
+                  {busyAction === "call" ? "Logging..." : "Call to Raise Dispute"}
                 </span>
               </button>
             )}
@@ -296,12 +334,11 @@ export default function ContactDispatchCard({
                 <AlertTriangle className="h-3.5 w-3.5" />
                 <span>
                   {busyAction === "escalate"
-                    ? "Escalating..."
-                    : isPublic
-                    ? "Escalate to CPGRAMS"
-                    : escalationPortal.includes("FSSAI")
-                    ? "Escalate to FSSAI"
-                    : "Escalate to NCH 1915"}
+                    ? "Reporting..."
+                    : formatHigherAuthorityAction(
+                        isPublic ? "public" : "private",
+                        escalationPortal
+                      )}
                 </span>
               </button>
             )}

@@ -19,24 +19,35 @@ export function formatReadableDateTime(dateInput?: string | null): string {
 export function formatStatusLabel(status: TicketStatus | string): string {
   switch (status) {
     case "Reported":
-      return "Received";
+      return "Reported";
     case "Contact Resolved":
       return "Contact Found";
     case "Dispatched":
-      return "Notice Sent";
+      return "Alert Sent";
     case "Assigned":
       return "Team Assigned";
     case "In Progress":
-      return "Being Fixed";
+      return "Fixing Now";
     case "Resolved":
       return "Fixed";
     case "Verified":
-      return "Verified Fixed";
+      return "Verified";
     case "Escalated":
-      return "Escalated";
+      return "Sent to Higher Authority";
     default:
       return status;
   }
+}
+
+export function formatHigherAuthorityAction(
+  serviceSector: "public" | "private",
+  portalName: string
+): string {
+  if (serviceSector === "public") return "Report to Govt Helpline (CPGRAMS)";
+  if (portalName.toUpperCase().includes("FSSAI")) {
+    return "Report to Food Safety (FSSAI)";
+  }
+  return "Report to Consumer Helpline (1915)";
 }
 
 export function formatStageLabel(stage: string): string {
@@ -79,6 +90,8 @@ export function formatContactSourceLabel(source: string): string {
       return "Verified via Maps & City Directory";
     case "google_places_domain_fallback":
       return "Matched via Venue Website";
+    case "pg_directory":
+      return "Saved PG / Hostel Directory";
     case "official_directory":
     case "official_directory_ward_fallback":
       return "Official City & Campus Directory";
@@ -89,9 +102,11 @@ export function formatContactSourceLabel(source: string): string {
 
 export function formatNotificationTitle(title: string): string {
   return title
-    .replace(/\bSLA Breached\b/gi, "Overdue")
+    .replace(/\bSLA Breached\b/gi, "Late")
     .replace(/\bSLA\b/gi, "Target Time")
-    .replace(/\bDispatched\b/gi, "Sent")
+    .replace(/\bEscalated to\b/gi, "Sent to Higher Authority:")
+    .replace(/\bEscalated\b/gi, "Sent to Higher Authority")
+    .replace(/\bDispatched\b/gi, "Alert Sent")
     .replace(/\bECO-/g, "#ECO-");
 }
 
@@ -100,5 +115,7 @@ export function formatNotificationMessage(msg: string): string {
     .replace(/\bbreached its 2h Critical SLA\b/gi, "missed its 2-hour fix deadline")
     .replace(/\bbreached SLA\b/gi, "missed its fix deadline")
     .replace(/\bSLA\b/gi, "target time")
+    .replace(/\bwas escalated to\b/gi, "was sent to higher authority:")
+    .replace(/\bescalated to\b/gi, "sent to higher authority:")
     .replace(/\bdispatched\b/gi, "notified");
 }

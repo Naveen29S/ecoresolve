@@ -28,8 +28,14 @@ class TicketLocation(BaseModel):
     lng: float
 
 
+class PhoneEntry(BaseModel):
+    label: str = "Primary"
+    number: str
+
+
 class VenueContact(BaseModel):
     official_phone: Optional[str] = None
+    additional_phones: List[PhoneEntry] = Field(default_factory=list)
     official_email: Optional[str] = None
     website_uri: Optional[str] = None
     contact_source: str = "official_directory"
@@ -122,6 +128,7 @@ class TicketResponse(BaseModel):
     photo_url: Optional[str] = None
     proof_photo_url: Optional[str] = None
     voice_transcript: Optional[str] = None
+    reporter_email: Optional[str] = None
     ai_analysis: Optional[Dict[str, Any]] = None
     timeline: List[TimelineEvent] = Field(default_factory=list)
     created_at: str
@@ -164,6 +171,8 @@ class PlaceResolveResponse(BaseModel):
 class DispatchLinks(BaseModel):
     mailto_link: str
     tel_link: Optional[str] = None
+    whatsapp_link: Optional[str] = None
+    evidence_pack_pdf_url: Optional[str] = None
     escalation_portal: str
     escalation_url: str
     escalation_helpline: str
@@ -180,6 +189,7 @@ class IssueCreatePayload(BaseModel):
     service_sector: Optional[ServiceSector] = None
     category: Optional[str] = None
     reporter_name: str = "Anonymous Reporter"
+    reporter_email: Optional[str] = None
     voice_transcript: Optional[str] = None
     photo_url: Optional[str] = None
     photo_base64: Optional[str] = None
@@ -195,12 +205,14 @@ class IssueCreateResponse(BaseModel):
 
 
 class DispatchActionRequest(BaseModel):
-    channel: Literal["email", "call", "escalate", "all"] = "email"
+    channel: Literal["email", "whatsapp", "call", "escalate", "all"] = "email"
     custom_message: Optional[str] = None
     custom_subject: Optional[str] = None
     custom_body: Optional[str] = None
     recipient_email: Optional[str] = None
+    recipient_phone: Optional[str] = None
     attach_photo: bool = True
+    attach_pdf: bool = True
     sender_email: Optional[str] = None
     sender_name: Optional[str] = None
 
@@ -219,6 +231,8 @@ class DispatchRecordResponse(BaseModel):
     body_text: str
     mailto_link: str
     tel_link: Optional[str] = None
+    whatsapp_link: Optional[str] = None
+    evidence_pack_pdf_url: Optional[str] = None
     escalation_portal: str
     escalation_url: str
     escalation_helpline: str
@@ -406,3 +420,60 @@ class VenueShieldResponse(BaseModel):
     unclaimed_private_tickets: List[TicketResponse] = Field(default_factory=list)
     total_protected_venues: int = 0
     total_prevented_escalations: int = 0
+
+
+class UserProfileResponse(BaseModel):
+    id: str
+    email: str
+    full_name: str = ""
+    role: str = "Citizen / Student"
+    phone: str = ""
+    created_at: str
+
+
+class PgDirectoryCreateRequest(BaseModel):
+    pg_name: str
+    address: str
+    area: Optional[str] = ""
+    owner_name: Optional[str] = ""
+    primary_phone: Optional[str] = ""
+    additional_phones: List[PhoneEntry] = Field(default_factory=list)
+    owner_email: Optional[str] = None
+    website_or_blog_url: Optional[str] = None
+    google_maps_url: Optional[str] = None
+    verified_by_owner: bool = False
+
+
+class PgDirectoryEntry(BaseModel):
+    id: str
+    pg_name: str
+    address: str
+    area: str = ""
+    owner_name: str = ""
+    primary_phone: Optional[str] = None
+    additional_phones: List[PhoneEntry] = Field(default_factory=list)
+    owner_email: Optional[str] = None
+    website_or_blog_url: Optional[str] = None
+    google_maps_url: Optional[str] = None
+    verified_by_owner: bool = False
+    created_by: Optional[str] = None
+    created_at: str
+
+
+class PgListResponse(BaseModel):
+    pgs: List[PgDirectoryEntry] = Field(default_factory=list)
+    total: int = 0
+
+
+class ExtractContactRequest(BaseModel):
+    url: str
+
+
+class ExtractContactResponse(BaseModel):
+    url: str
+    pg_name_hint: Optional[str] = None
+    emails: List[str] = Field(default_factory=list)
+    phones: List[PhoneEntry] = Field(default_factory=list)
+    whatsapp_links: List[str] = Field(default_factory=list)
+    address_hint: Optional[str] = None
+    source_status: str = "scanned"

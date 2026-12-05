@@ -90,13 +90,13 @@ export default function Navbar({
       case "sla_breach":
         return "Overdue";
       case "escalation":
-        return "Escalated";
+        return "Sent to Higher Authority";
       case "merge":
         return "Combined";
       case "resolved":
         return "Fixed";
       case "dispatch":
-        return "Notice Sent";
+        return "Alert Sent";
       default:
         return "New Report";
     }
@@ -117,7 +117,7 @@ export default function Navbar({
                 EcoResolve
               </span>
               <span className="hidden rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 sm:inline-block dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-                Smart Issue Hub
+                Public &amp; Private
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -213,7 +213,7 @@ export default function Navbar({
             }`}
           >
             <Activity className="h-3 w-3" />
-            <span>{isLiveBackend ? "Live Updates" : "Sample Data"}</span>
+            <span>{isLiveBackend ? "System Online" : "Sample Data"}</span>
           </div>
 
           <ThemeToggle />

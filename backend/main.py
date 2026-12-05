@@ -44,15 +44,21 @@ from schemas import (
     DispatchRecordResponse,
     EmailDraftRequest,
     EmailDraftResponse,
+    ExtractContactRequest,
+    ExtractContactResponse,
     IssueCreatePayload,
     IssueCreateResponse,
     LoginRequest,
     NotificationListResponse,
+    PgDirectoryCreateRequest,
+    PgDirectoryEntry,
+    PgListResponse,
     PlaceResolveResponse,
     TicketDetailResponse,
     TicketListResponse,
     TicketResponse,
     TicketStatusUpdateRequest,
+    UserProfileResponse,
     VenueShieldResponse,
 )
 from services.ai_triage import analyze_issue_multimodal
@@ -62,6 +68,7 @@ from services.auth_service import (
     delete_session,
     get_session_by_token,
     session_to_public_response,
+    upsert_user_profile,
 )
 from services.complaint_dispatcher import (
     build_dispatch_links,
@@ -70,9 +77,18 @@ from services.complaint_dispatcher import (
     dispatch_ticket_complaint,
     draft_complaint_email_with_ai,
     format_complaint_email,
+    resolve_ticket_attachment_async,
 )
 from services.duplicate_merger import try_merge_duplicate
-from services.pdf_report_service import build_naac_green_audit_pdf
+from services.pdf_report_service import (
+    build_naac_green_audit_pdf,
+    build_ticket_evidence_pack_pdf,
+)
+from services.pg_directory_service import (
+    create_pg_entry,
+    extract_contacts_from_url,
+    list_pgs,
+)
 from services.places_contact_resolver import resolve_place
 from services.sla_engine import (
     compute_sla_deadline,
@@ -257,6 +273,7 @@ def create_app(
                 service_sector=str(form.get("service_sector")) if form.get("service_sector") in ("public", "private") else None,
                 category=str(form.get("category")) if form.get("category") else None,
                 reporter_name=str(form.get("reporter_name") or "Anonymous Reporter"),
+                reporter_email=str(form.get("reporter_email")) if form.get("reporter_email") else None,
                 voice_transcript=str(form.get("voice_transcript")) if form.get("voice_transcript") else None,
                 photo_url=saved_photo_url,
                 auto_dispatch=_opt_bool(form.get("auto_dispatch"), True),
@@ -337,10 +354,19 @@ def create_app(
         esc = resolve_escalation_channel(triage.service_sector, triage.venue_type, triage.category)
 
         official_phone = place_ctx.venue_contact.official_phone if place_ctx else None
+        additional_phones_json = (
+            json.dumps([p.model_dump() for p in place_ctx.venue_contact.additional_phones])
+            if place_ctx
+            else "[]"
+        )
         official_email = place_ctx.venue_contact.official_email if place_ctx else None
         website_uri = place_ctx.venue_contact.website_uri if place_ctx else None
         contact_source = place_ctx.venue_contact.contact_source if place_ctx else "manual_input"
         ward_name = place_ctx.venue_contact.ward_name if place_ctx else None
+        resolved_reporter_email = (
+            (sender_session.get("email") if sender_session else None)
+            or (payload.reporter_email.strip().lower() if payload.reporter_email else None)
+        )
 
         conn = await get_connection(app.state.db_path)
         try:
@@ -384,6 +410,7 @@ def create_app(
                 "lat": r_lat,
                 "lng": r_lng,
                 "official_phone": official_phone,
+                "additional_phones_json": additional_phones_json,
                 "official_email": official_email,
                 "website_uri": website_uri,
                 "contact_source": contact_source,
@@ -409,6 +436,7 @@ def create_app(
                 "photo_url": payload.photo_url,
                 "proof_photo_url": None,
                 "voice_transcript": triage.voice_transcript,
+                "reporter_email": resolved_reporter_email,
                 "ai_analysis_json": json.dumps(ai_analysis),
                 "timeline_json": json.dumps(timeline),
                 "created_at": now_iso,
@@ -475,9 +503,20 @@ def create_app(
         category: Optional[str] = Query(default=None),
         priority: Optional[str] = Query(default=None),
         search: Optional[str] = Query(default=None),
+        reporter_email: Optional[str] = Query(default=None),
+        mine: bool = Query(default=False),
+        authorization: Optional[str] = Header(default=None),
+        x_ecoresolve_token: Optional[str] = Header(default=None),
     ):
         if sector not in {"all", "public", "private"}:
             raise HTTPException(status_code=400, detail="sector must be all, public, or private.")
+        filter_email = reporter_email
+        if mine and not filter_email:
+            session = await get_session_by_token(
+                authorization or x_ecoresolve_token, db_path=app.state.db_path
+            )
+            if session:
+                filter_email = session["email"]
         await evaluate_sla_breaches(app.state.db_path)
         tickets = await fetch_tickets(
             db_path=app.state.db_path,
@@ -486,6 +525,7 @@ def create_app(
             category=category,
             priority=priority,
             search=search,
+            reporter_email=filter_email,
         )
         return TicketListResponse(tickets=tickets, total=len(tickets), sector=sector)
 
@@ -574,7 +614,9 @@ def create_app(
             custom_subject=req.custom_subject,
             custom_body=req.custom_body,
             recipient_email_override=req.recipient_email,
+            recipient_phone_override=req.recipient_phone,
             attach_photo=req.attach_photo,
+            attach_pdf=req.attach_pdf,
             sender_session=session,
             sender_email_override=req.sender_email,
             sender_name_override=req.sender_name,
@@ -584,6 +626,80 @@ def create_app(
         if not result:
             raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found.")
         return result
+
+    @app.get("/api/tickets/{ticket_id}/evidence-pack.pdf")
+    async def export_ticket_evidence_pack_pdf_endpoint(ticket_id: str):
+        ticket = await fetch_ticket_by_id(ticket_id, db_path=app.state.db_path)
+        if not ticket:
+            raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found.")
+        dispatches = await fetch_dispatches_for_ticket(ticket_id, db_path=app.state.db_path)
+        img_bytes, _, _ = await resolve_ticket_attachment_async(
+            ticket.photo_url, upload_dir=app.state.upload_dir
+        )
+        pdf_bytes = build_ticket_evidence_pack_pdf(
+            ticket=ticket,
+            dispatches=dispatches,
+            photo_bytes=img_bytes,
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{ticket_id.lower()}-evidence-pack.pdf"'
+            },
+        )
+
+    @app.get("/api/pgs", response_model=PgListResponse)
+    async def list_pgs_endpoint(q: Optional[str] = Query(default=None)):
+        return await list_pgs(q=q, db_path=app.state.db_path)
+
+    @app.post("/api/pgs", response_model=PgDirectoryEntry, status_code=201)
+    async def create_pg_endpoint(
+        payload: PgDirectoryCreateRequest,
+        authorization: Optional[str] = Header(default=None),
+        x_ecoresolve_token: Optional[str] = Header(default=None),
+    ):
+        if not payload.pg_name.strip():
+            raise HTTPException(status_code=400, detail="pg_name is required.")
+        if not payload.address.strip():
+            raise HTTPException(status_code=400, detail="address is required.")
+        session = await get_session_by_token(
+            authorization or x_ecoresolve_token, db_path=app.state.db_path
+        )
+        return await create_pg_entry(
+            payload=payload,
+            created_by=session["email"] if session else None,
+            db_path=app.state.db_path,
+        )
+
+    @app.post("/api/pgs/extract-contact", response_model=ExtractContactResponse)
+    async def extract_pg_contact_endpoint(payload: ExtractContactRequest):
+        if not payload.url.strip():
+            raise HTTPException(status_code=400, detail="url is required.")
+        return await extract_contacts_from_url(payload.url)
+
+    @app.post("/api/auth/profile", response_model=UserProfileResponse)
+    async def sync_user_profile_endpoint(
+        request: Request,
+        authorization: Optional[str] = Header(default=None),
+        x_ecoresolve_token: Optional[str] = Header(default=None),
+    ):
+        body = await request.json()
+        session = await get_session_by_token(
+            authorization or x_ecoresolve_token, db_path=app.state.db_path
+        )
+        email = str(body.get("email") or (session["email"] if session else "")).strip()
+        if not email:
+            raise HTTPException(status_code=400, detail="email or active token is required.")
+        user_id = str(body.get("id") or (session.get("id") if session else "") or uuid.uuid4().hex)
+        return await upsert_user_profile(
+            user_id=user_id,
+            email=email,
+            full_name=str(body.get("full_name") or (session["name"] if session else "")),
+            role=str(body.get("role") or (session["role"] if session else "Citizen / Student")),
+            phone=str(body.get("phone") or ""),
+            db_path=app.state.db_path,
+        )
 
     @app.patch("/api/tickets/{ticket_id}/status", response_model=TicketResponse)
     async def update_ticket_status_endpoint(ticket_id: str, request: Request):

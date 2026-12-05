@@ -152,8 +152,13 @@ npm run build
 | `PATCH /api/tickets/{id}/status` | Updates lifecycle status, attaches `proof_photo`, and credits eco-savings |
 | `GET /api/analytics?sector=all\|public\|private` | KPIs, sector breakdown, recurring faults, scorecard, hotspot pins, and 7-day eco trend |
 | `GET /api/notifications` | Real-time triage, merge, dispatch, SLA breach, and resolution alerts |
-| `POST /api/auth/login` | Role login (`Citizen`, `Campus Admin`, `Venue Owner`) with sender email session |
-| `GET /api/venues/shield` | Reputation Shield claimed venues and pre-escalation private complaints |
+| `POST /api/auth/login` | Role login (`Citizen / Student`, `PG / Shop Owner`, `Campus / City Officer`) + Supabase JWT support |
+| `POST /api/auth/profile` | Syncs Supabase Auth user metadata into `user_profiles` |
+| `GET /api/pgs?q=` | Search saved PGs & Hostels (seeded with Chennai PGs including Aadhya Elite PG) |
+| `POST /api/pgs` | Save a PG / Hostel with multiple phone numbers, owner email, and website/Maps link |
+| `POST /api/pgs/extract-contact` | Crawls pasted PG website / blogsite URLs for emails, phone numbers, and WhatsApp links |
+| `GET /api/tickets/{id}/evidence-pack.pdf` | Downloads Higher Authority Evidence Pack PDF with photo & outreach history |
+| `GET /api/venues/shield` | Reputation Shield claimed venues and private complaints |
 | `POST /api/venues/claim` | Claim a private venue for 4–24h private resolution protection |
 | `GET /api/reports/naac-green-audit.pdf` | 1-click NAAC Criterion VII (Metric 7.1.6) Green Audit PDF download |
 
@@ -162,4 +167,4 @@ npm run build
 ## Cloud Deployment (Render + Vercel + Supabase + Resend)
 
 1. **Backend (Render)**: Connect this repo via root `render.yaml` (deploying `backend/`). Set `DATABASE_URL` (Supabase Postgres connection string), `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `FRONTEND_URL` (your Vercel domain), and `PUBLIC_API_BASE_URL` (your Render `.onrender.com` URL).
-2. **Frontend (Vercel)**: Import the `frontend/` directory (`vercel.json` is preconfigured) and set `NEXT_PUBLIC_API_BASE_URL` to your Render backend URL.
+2. **Frontend (Vercel)**: Import the `frontend/` directory (`vercel.json` is preconfigured) and set `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.

@@ -25,6 +25,7 @@ from schemas import (
     DuplicateCluster,
     EcoImpact,
     NotificationItem,
+    PhoneEntry,
     SlaInfo,
     TicketLocation,
     TicketResponse,
@@ -76,6 +77,8 @@ CREATE TABLE IF NOT EXISTS tickets (
     photo_url TEXT,
     proof_photo_url TEXT,
     voice_transcript TEXT,
+    reporter_email TEXT,
+    additional_phones_json TEXT NOT NULL DEFAULT '[]',
     ai_analysis_json TEXT,
     timeline_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
@@ -115,6 +118,7 @@ CREATE TABLE IF NOT EXISTS dispatches (
     body_text TEXT NOT NULL,
     mailto_link TEXT NOT NULL,
     tel_link TEXT,
+    whatsapp_link TEXT,
     escalation_portal TEXT NOT NULL,
     escalation_url TEXT NOT NULL,
     escalation_helpline TEXT NOT NULL,
@@ -176,6 +180,31 @@ CREATE TABLE IF NOT EXISTS claimed_venues (
     private_window_hours INTEGER NOT NULL DEFAULT 12,
     verified_badge INTEGER NOT NULL DEFAULT 1,
     claimed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_profiles (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    full_name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'Citizen / Student',
+    phone TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pg_directory (
+    id TEXT PRIMARY KEY,
+    pg_name TEXT NOT NULL,
+    address TEXT NOT NULL,
+    area TEXT,
+    owner_name TEXT,
+    primary_phone TEXT,
+    additional_phones TEXT NOT NULL DEFAULT '[]',
+    owner_email TEXT,
+    website_or_blog_url TEXT,
+    google_maps_url TEXT,
+    verified_by_owner INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -393,6 +422,9 @@ async def init_db(db_path: Optional[Path] = None) -> None:
                 "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS sender_email TEXT",
                 "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS attachment_name TEXT",
                 "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS has_attachment INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS whatsapp_link TEXT",
+                "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS reporter_email TEXT",
+                "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS additional_phones_json TEXT NOT NULL DEFAULT '[]'",
             ):
                 await conn.execute(col_sql)
         else:
@@ -401,6 +433,9 @@ async def init_db(db_path: Optional[Path] = None) -> None:
                 "ALTER TABLE dispatches ADD COLUMN sender_email TEXT",
                 "ALTER TABLE dispatches ADD COLUMN attachment_name TEXT",
                 "ALTER TABLE dispatches ADD COLUMN has_attachment INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE dispatches ADD COLUMN whatsapp_link TEXT",
+                "ALTER TABLE tickets ADD COLUMN reporter_email TEXT",
+                "ALTER TABLE tickets ADD COLUMN additional_phones_json TEXT NOT NULL DEFAULT '[]'",
             ):
                 try:
                     await conn.execute(col_sql)
@@ -411,10 +446,20 @@ async def init_db(db_path: Optional[Path] = None) -> None:
         await conn.close()
 
 
-def row_to_ticket(row: aiosqlite.Row) -> TicketResponse:
+def row_to_ticket(row: Any) -> TicketResponse:
     timeline_raw = json.loads(row["timeline_json"] or "[]")
     timeline = [TimelineEvent(**item) for item in timeline_raw]
     ai_analysis = json.loads(row["ai_analysis_json"]) if row["ai_analysis_json"] else None
+    row_keys = set(row.keys())
+    raw_extra_phones = (
+        json.loads(row["additional_phones_json"] or "[]")
+        if "additional_phones_json" in row_keys
+        else []
+    )
+    extra_phones = [
+        PhoneEntry(**p) if isinstance(p, dict) else PhoneEntry(label="Other", number=str(p))
+        for p in raw_extra_phones
+    ]
 
     return TicketResponse(
         ticket_id=row["ticket_id"],
@@ -436,6 +481,7 @@ def row_to_ticket(row: aiosqlite.Row) -> TicketResponse:
         ),
         venue_contact=VenueContact(
             official_phone=row["official_phone"],
+            additional_phones=extra_phones,
             official_email=row["official_email"],
             website_uri=row["website_uri"],
             contact_source=row["contact_source"],
@@ -470,6 +516,7 @@ def row_to_ticket(row: aiosqlite.Row) -> TicketResponse:
         photo_url=row["photo_url"],
         proof_photo_url=row["proof_photo_url"],
         voice_transcript=row["voice_transcript"],
+        reporter_email=row["reporter_email"] if "reporter_email" in row_keys else None,
         ai_analysis=ai_analysis,
         timeline=timeline,
         created_at=row["created_at"],
@@ -569,6 +616,7 @@ async def fetch_tickets(
     category: Optional[str] = None,
     priority: Optional[str] = None,
     search: Optional[str] = None,
+    reporter_email: Optional[str] = None,
 ) -> List[TicketResponse]:
     conn = await get_connection(db_path)
     try:
@@ -586,6 +634,9 @@ async def fetch_tickets(
         if priority and priority != "all":
             clauses.append("priority = ?")
             params.append(priority)
+        if reporter_email and reporter_email.strip():
+            clauses.append("LOWER(COALESCE(reporter_email, '')) = ?")
+            params.append(reporter_email.strip().lower())
         if search:
             like = f"%{search.strip()}%"
             clauses.append(
@@ -646,6 +697,8 @@ async def fetch_dispatches_for_ticket(
                 body_text=row["body_text"],
                 mailto_link=row["mailto_link"],
                 tel_link=row["tel_link"],
+                whatsapp_link=row["whatsapp_link"] if "whatsapp_link" in row.keys() else None,
+                evidence_pack_pdf_url=f"/api/tickets/{row['ticket_id']}/evidence-pack.pdf",
                 escalation_portal=row["escalation_portal"],
                 escalation_url=row["escalation_url"],
                 escalation_helpline=row["escalation_helpline"],

@@ -11,10 +11,12 @@ import {
   Clock,
   Droplets,
   ExternalLink,
+  FileDown,
   GitMerge,
   Loader2,
   LogIn,
   Mail,
+  MessageCircle,
   Paperclip,
   PlusCircle,
   ShieldAlert,
@@ -28,10 +30,13 @@ import { useAuth } from "@/components/AuthProvider";
 import CameraCaptureModal from "@/components/CameraCaptureModal";
 import ContactDispatchCard from "@/components/ContactDispatchCard";
 import EmailComposerModal from "@/components/EmailComposerModal";
-import { CallHelplineModal, EscalateModal } from "@/components/IssueActionModals";
+import HigherAuthorityModal from "@/components/HigherAuthorityModal";
+import { CallHelplineModal } from "@/components/IssueActionModals";
+import PgComplaintModal from "@/components/PgComplaintModal";
 import ThemeToggle from "@/components/ThemeToggle";
 import {
   buildMediaUrl,
+  downloadEvidencePackPdf,
   fetchTicketDetail,
   updateTicketStatus,
   type DispatchRecord,
@@ -71,8 +76,9 @@ export default function TicketDetailPage() {
 
   // Feature Modals
   const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [pgModalOpen, setPgModalOpen] = useState(false);
   const [callModalOpen, setCallModalOpen] = useState(false);
-  const [escalateModalOpen, setEscalateModalOpen] = useState(false);
+  const [higherAuthModalOpen, setHigherAuthModalOpen] = useState(false);
   const [proofCameraOpen, setProofCameraOpen] = useState(false);
 
   const [nextStatus, setNextStatus] = useState<TicketStatus>("Resolved");
@@ -295,7 +301,7 @@ export default function TicketDetailPage() {
                 </span>
                 {ticket.sla.is_breached && (
                   <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
-                    Overdue · Escalated
+                    Late · Sent to Higher Authority
                   </span>
                 )}
               </div>
@@ -353,11 +359,31 @@ export default function TicketDetailPage() {
             </div>
           </div>
 
-          {/* Repair Progress Stepper */}
+          {/* Fix Progress Stepper */}
           <div className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800/80">
-            <p className="mb-3 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Repair Progress
-            </p>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Fix Progress
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPgModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>PG / Owner Alert (Email, WhatsApp &amp; Call)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void downloadEvidencePackPdf(ticket.ticket_id)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <FileDown className="h-3.5 w-3.5" />
+                  <span>Evidence Pack PDF</span>
+                </button>
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
               {LIFECYCLE_STAGES.map((stage, idx) => {
                 const done = completedStages.has(stage);
@@ -408,7 +434,7 @@ export default function TicketDetailPage() {
               telLink={ticket.dispatch.tel_link}
               onSendEmail={() => setEmailModalOpen(true)}
               onCallHelpline={() => setCallModalOpen(true)}
-              onEscalate={() => setEscalateModalOpen(true)}
+              onEscalate={() => setHigherAuthModalOpen(true)}
               busyAction={busyAction}
             />
 
@@ -441,17 +467,23 @@ export default function TicketDetailPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-semibold text-slate-800 dark:text-slate-200">
                           {d.channel === "escalate"
-                            ? "Escalated to Helpdesk"
+                            ? "Reported to Higher Authority"
+                            : d.channel === "whatsapp"
+                            ? "WhatsApp Photo Alert"
                             : d.channel === "call"
-                            ? "Helpline Call Logged"
-                            : "Official Email Notice"}
+                            ? "Call to Raise Dispute"
+                            : "Email with Attachment"}
                         </span>
                         <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                          {d.delivery_status === "sent_smtp"
+                          {d.delivery_status === "sent_resend" || d.delivery_status === "sent_smtp"
                             ? "Email Delivered"
+                            : d.delivery_status === "whatsapp_link_ready"
+                            ? "WhatsApp Ready"
+                            : d.delivery_status === "call_dispute_logged"
+                            ? "Dispute Call Logged"
                             : d.delivery_status === "escalated"
-                            ? "Escalated"
-                            : "Recorded"}
+                            ? "Sent to Higher Authority"
+                            : "Saved in Audit Log"}
                         </span>
                       </div>
                       <p className="mt-1 font-semibold text-slate-900 dark:text-slate-200">
@@ -468,14 +500,25 @@ export default function TicketDetailPage() {
                         {d.has_attachment && (
                           <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
                             <Paperclip className="h-2.5 w-2.5" />
-                            {d.attachment_name || "Photo attached"}
+                            {d.attachment_name || "Photo & PDF attached"}
                           </span>
+                        )}
+                        {d.whatsapp_link && (
+                          <a
+                            href={d.whatsapp_link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline dark:text-emerald-300"
+                          >
+                            <span>Send on WhatsApp</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
                         )}
                         <a
                           href={d.mailto_link}
                           className="font-semibold text-blue-600 hover:underline dark:text-blue-300"
                         >
-                          Open Email App
+                          Send Email with Attachment
                         </a>
                         <a
                           href={d.escalation_url}
@@ -702,10 +745,20 @@ export default function TicketDetailPage() {
         ticket={ticket}
         onSent={(rec) => {
           setActionFeedback(
-            rec.delivery_status === "sent_smtp"
-              ? `Official email sent with attachment to ${rec.recipient_email}.`
-              : `Email notice saved & ready for ${rec.recipient_email}.`
+            rec.delivery_status === "sent_resend" || rec.delivery_status === "sent_smtp"
+              ? `Email sent with photo & PDF attached to ${rec.recipient_email}.`
+              : `Email notice saved for ${rec.recipient_email}.`
           );
+          void loadTicket();
+        }}
+      />
+
+      <PgComplaintModal
+        isOpen={pgModalOpen}
+        onClose={() => setPgModalOpen(false)}
+        ticket={ticket}
+        onDispatched={() => {
+          setActionFeedback("Complaint alert logged and ready.");
           void loadTicket();
         }}
       />
@@ -715,17 +768,17 @@ export default function TicketDetailPage() {
         onClose={() => setCallModalOpen(false)}
         ticket={ticket}
         onLogged={(rec) => {
-          setActionFeedback(`Call logged for ${rec.recipient_phone || "official helpline"}.`);
+          setActionFeedback(`Call dispute logged for ${rec.recipient_phone || "owner helpline"}.`);
           void loadTicket();
         }}
       />
 
-      <EscalateModal
-        isOpen={escalateModalOpen}
-        onClose={() => setEscalateModalOpen(false)}
+      <HigherAuthorityModal
+        isOpen={higherAuthModalOpen}
+        onClose={() => setHigherAuthModalOpen(false)}
         ticket={ticket}
-        onEscalated={(rec) => {
-          setActionFeedback(`Escalated to ${rec.escalation_portal}.`);
+        onReported={(rec) => {
+          setActionFeedback(`Reported to Higher Authority: ${rec.escalation_portal}.`);
           void loadTicket();
         }}
       />

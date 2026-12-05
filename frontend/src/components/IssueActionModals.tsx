@@ -64,14 +64,14 @@ export function CallHelplineModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Call Official Helpline"
+      aria-label="Call to Raise Dispute"
     >
       <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <Phone className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Call Official Helpline · #{ticket.ticket_id}
+              Call to Raise Dispute · #{ticket.ticket_id}
             </h3>
           </div>
           <button
@@ -96,7 +96,7 @@ export function CallHelplineModal({
               className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
             >
               <Phone className="h-3.5 w-3.5" />
-              <span>Start Phone Call</span>
+              <span>Call to Raise Dispute</span>
             </a>
           </div>
 
@@ -144,7 +144,7 @@ export function CallHelplineModal({
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-blue-600 disabled:opacity-50 dark:bg-slate-800"
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>Log Call Completed</span>
+              <span>Log Dispute Call</span>
             </button>
           </div>
         </div>
@@ -166,7 +166,7 @@ export function EscalateModal({
   onEscalated?: (record: DispatchRecord) => void;
 }) {
   const [reason, setReason] = useState(
-    "Unresolved past target time — escalating for official review."
+    "Unresolved past target time — reporting to higher authority."
   );
   const [busy, setBusy] = useState(false);
   const [doneRec, setDoneRec] = useState<DispatchRecord | null>(null);
@@ -192,14 +192,14 @@ export function EscalateModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Escalate to Government Helpdesk"
+      aria-label="Report to Higher Authority"
     >
       <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-400" />
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Escalate #{ticket.ticket_id} to Government Helpdesk
+              Report #{ticket.ticket_id} to Higher Authority
             </h3>
           </div>
           <button
@@ -234,7 +234,7 @@ export function EscalateModal({
 
           <div>
             <label className="mb-1 block font-semibold text-slate-700 dark:text-slate-300">
-              Escalation Reason
+              Reason for Higher Authority Report
             </label>
             <textarea
               rows={3}
@@ -247,7 +247,7 @@ export function EscalateModal({
           {doneRec && (
             <p className="flex items-center gap-1.5 rounded-xl bg-rose-50 px-3 py-2 font-semibold text-rose-800 dark:bg-rose-500/15 dark:text-rose-300">
               <CheckCircle2 className="h-4 w-4" />
-              <span>Escalation recorded and alert sent.</span>
+              <span>Higher authority report saved and alert sent.</span>
             </p>
           )}
 
@@ -266,7 +266,7 @@ export function EscalateModal({
               className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>Confirm Escalation</span>
+              <span>Confirm Report</span>
             </button>
           </div>
         </div>

@@ -34,7 +34,7 @@ export default function KpiStrip({ kpis, sectorBreakdown }: KpiStripProps) {
         <div className="flex items-start justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Duplicate Reports Combined
+              Similar Reports Combined
             </p>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="font-mono text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
@@ -96,7 +96,7 @@ export default function KpiStrip({ kpis, sectorBreakdown }: KpiStripProps) {
         <div className="flex items-start justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Authorities Notified
+              Alerts Sent to Owners &amp; Officers
             </p>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="font-mono text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
@@ -121,7 +121,7 @@ export default function KpiStrip({ kpis, sectorBreakdown }: KpiStripProps) {
         <div className="flex items-start justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Solved On Time
+              Fixed On Time
             </p>
             <div className="mt-2 flex items-baseline gap-2">
               <span
@@ -135,7 +135,7 @@ export default function KpiStrip({ kpis, sectorBreakdown }: KpiStripProps) {
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                 <Clock className="h-3 w-3 text-slate-500 dark:text-slate-400" />
-                {kpis.avg_resolution_hours}h avg. fix
+                {kpis.avg_resolution_hours}h Avg Fix Time
               </span>
             </div>
           </div>

@@ -28,9 +28,13 @@ interface TicketQueueProps {
   selectedTicketId: string | null;
   onSelectTicket: (ticketId: string) => void;
   onOpenEmailModal?: (ticket: Ticket) => void;
+  onOpenPgModal?: (ticket: Ticket) => void;
   onOpenCallModal?: (ticket: Ticket) => void;
   onOpenEscalateModal?: (ticket: Ticket) => void;
   onOpenResolveModal?: (ticket: Ticket) => void;
+  onlyMine?: boolean;
+  onToggleOnlyMine?: () => void;
+  signedInEmail?: string | null;
 }
 
 const CATEGORIES = [
@@ -61,7 +65,7 @@ function formatTimeRemaining(ticket: Ticket, nowMs: number): { label: string; to
   const diffMin = Math.round((deadlineMs - nowMs) / 60000);
   if (ticket.sla.is_breached || ticket.status === "Escalated" || diffMin <= 0) {
     return {
-      label: "Overdue · Escalated",
+      label: "Late · Sent to Higher Authority",
       tone: "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300",
     };
   }
@@ -100,9 +104,13 @@ export default function TicketQueue({
   selectedTicketId,
   onSelectTicket,
   onOpenEmailModal,
+  onOpenPgModal,
   onOpenCallModal,
   onOpenEscalateModal,
   onOpenResolveModal,
+  onlyMine = false,
+  onToggleOnlyMine,
+  signedInEmail,
 }: TicketQueueProps) {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
@@ -156,9 +164,29 @@ export default function TicketQueue({
               Sorted by safety risk, water/power loss, and number of reports
             </p>
           </div>
-          <span className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-            {filteredTickets.length} of {tickets.length} issues
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {onToggleOnlyMine && (
+              <button
+                type="button"
+                onClick={onToggleOnlyMine}
+                title={
+                  signedInEmail
+                    ? `Filter complaints reported by ${signedInEmail}`
+                    : "Sign in to track your own reports"
+                }
+                className={`rounded-xl border px-3 py-1 text-xs font-semibold transition ${
+                  onlyMine
+                    ? "border-blue-500 bg-blue-600 text-white shadow-sm"
+                    : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                }`}
+              >
+                {onlyMine ? "Showing: My Complaints" : "My Complaints"}
+              </button>
+            )}
+            <span className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+              {filteredTickets.length} of {tickets.length} issues
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -211,10 +239,10 @@ export default function TicketQueue({
           >
             <option value="all">All Statuses</option>
             <option value="open">Open Only</option>
-            <option value="Dispatched">Notice Sent</option>
-            <option value="In Progress">Being Fixed</option>
+            <option value="Dispatched">Alert Sent</option>
+            <option value="In Progress">Fixing Now</option>
             <option value="Assigned">Team Assigned</option>
-            <option value="Escalated">Escalated</option>
+            <option value="Escalated">Sent to Higher Authority</option>
             <option value="Resolved">Fixed</option>
           </select>
         </div>
@@ -349,7 +377,7 @@ export default function TicketQueue({
                       }`}
                     >
                       <CheckCircle2 className="h-3 w-3" />
-                      {ticket.dispatch.email_dispatched ? "Notice Sent" : "Ready to Send"}
+                      {ticket.dispatch.email_dispatched ? "Alert Sent" : "Ready to Send"}
                     </span>
                   </div>
 
@@ -380,11 +408,21 @@ export default function TicketQueue({
                 </div>
 
                 {/* Row 4: Quick Feature Modal Actions */}
-                {(onOpenEmailModal || onOpenCallModal || onOpenEscalateModal || onOpenResolveModal) && (
+                {(onOpenEmailModal || onOpenPgModal || onOpenCallModal || onOpenEscalateModal || onOpenResolveModal) && (
                   <div
                     className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800/70"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    {onOpenPgModal && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPgModal(ticket)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                      >
+                        <Phone className="h-3 w-3" />
+                        <span>Send to Owner (Email / WhatsApp / Call)</span>
+                      </button>
+                    )}
                     {onOpenEmailModal && (
                       <button
                         type="button"
@@ -392,17 +430,17 @@ export default function TicketQueue({
                         className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/80 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
                       >
                         <Sparkles className="h-3 w-3" />
-                        <span>AI Write &amp; Send Email</span>
+                        <span>Send Email with Attachment</span>
                       </button>
                     )}
-                    {onOpenCallModal && (
+                    {!onOpenPgModal && onOpenCallModal && (
                       <button
                         type="button"
                         onClick={() => onOpenCallModal(ticket)}
                         className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
                       >
                         <Phone className="h-3 w-3" />
-                        <span>Call</span>
+                        <span>Call to Raise Dispute</span>
                       </button>
                     )}
                     {onOpenEscalateModal && (
@@ -412,7 +450,7 @@ export default function TicketQueue({
                         className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
                       >
                         <AlertTriangle className="h-3 w-3" />
-                        <span>Escalate</span>
+                        <span>Report to Higher Authority</span>
                       </button>
                     )}
                     {onOpenResolveModal &&

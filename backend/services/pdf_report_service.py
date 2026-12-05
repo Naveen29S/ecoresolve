@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List
+import io
+from typing import List, Optional
 
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
-from config import IST
-from schemas import AnalyticsResponse, TicketResponse
+from config import IST, resolve_escalation_channel
+from schemas import AnalyticsResponse, DispatchRecordResponse, TicketResponse
 
 
 def _pdf_safe(text: object) -> str:
@@ -247,5 +248,139 @@ def build_naac_green_audit_pdf(
         for val, w in zip(row_vals, t_widths):
             pdf.cell(w, 6, _pdf_safe(val), border=1)
         pdf.ln()
+
+    return bytes(pdf.output())
+
+
+def build_ticket_evidence_pack_pdf(
+    ticket: TicketResponse,
+    dispatches: List[DispatchRecordResponse],
+    photo_bytes: Optional[bytes] = None,
+) -> bytes:
+    """Generate a ready-to-submit Higher Authority Evidence Pack PDF with photo proof and contact attempts."""
+    pdf = _AuditPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=16)
+    pdf.set_left_margin(12)
+    pdf.set_right_margin(12)
+    pdf.add_page()
+
+    esc = resolve_escalation_channel(ticket.service_sector, ticket.venue_type, ticket.category)
+    generated_at = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
+
+    pdf.set_fill_color(15, 23, 42)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 15)
+    pdf.cell(
+        0,
+        10,
+        _pdf_safe(f"  EcoResolve Official Evidence Pack - #{ticket.ticket_id}"),
+        new_x=XPos.LMARGIN,
+        new_y=YPos.NEXT,
+        fill=True,
+    )
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.set_text_color(203, 213, 225)
+    pdf.cell(
+        0,
+        7,
+        _pdf_safe(
+            f"  Higher Authority Backup: {esc['escalation_portal']} (Helpline: {esc['helpline']}) | Generated: {generated_at}"
+        ),
+        new_x=XPos.LMARGIN,
+        new_y=YPos.NEXT,
+        fill=True,
+    )
+    pdf.ln(4)
+
+    # 1. Issue Overview
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 7, _pdf_safe("1. Reported Problem & Location Details"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(1)
+
+    extra_nums = ", ".join(f"{p.label}: {p.number}" for p in ticket.venue_contact.additional_phones)
+    rows = [
+        ("Issue Summary", ticket.title),
+        ("Venue / Location", f"{ticket.location.venue_name} - {ticket.location.formatted_address}"),
+        ("Category & Priority", f"{ticket.category} | {ticket.priority} ({ticket.priority_score}/100)"),
+        ("Current Fix Status", ticket.status),
+        ("Similar Reports Combined", f"{ticket.duplicate_cluster.merged_report_count} citizen/resident report(s)"),
+        ("Owner / Venue Email", ticket.venue_contact.official_email or "Not listed"),
+        ("Primary Contact Phone", ticket.venue_contact.official_phone or "Not listed"),
+        ("Additional Numbers", extra_nums or "None listed"),
+        ("Target Fix Deadline", ticket.sla.deadline_iso),
+    ]
+    pdf.set_font("Helvetica", "", 9.5)
+    for idx, (label, val) in enumerate(rows):
+        pdf.set_fill_color(248, 250, 252) if idx % 2 == 0 else pdf.set_fill_color(255, 255, 255)
+        pdf.set_text_color(71, 85, 105)
+        pdf.cell(52, 6.5, _pdf_safe(f" {label}"), border=1, fill=True)
+        pdf.set_text_color(15, 23, 42)
+        pdf.cell(134, 6.5, _pdf_safe(f" {val[:90]}"), border=1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, fill=True)
+
+    pdf.ln(3)
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.cell(0, 6, _pdf_safe("Detailed Description:"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.multi_cell(0, 5.5, _pdf_safe(ticket.description))
+    pdf.ln(3)
+
+    # 2. Embedded Photo Proof (if available)
+    if photo_bytes:
+        try:
+            pdf.set_font("Helvetica", "B", 11)
+            pdf.cell(0, 7, _pdf_safe("2. Photographic Evidence"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.image(io.BytesIO(photo_bytes), w=95)
+            pdf.ln(4)
+        except Exception:
+            pass
+
+    # 3. Contact Attempts Audit Log
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.cell(
+        0,
+        7,
+        _pdf_safe(f"3. Owner Contact Attempts & Audit Trail ({len(dispatches)} record(s))"),
+        new_x=XPos.LMARGIN,
+        new_y=YPos.NEXT,
+    )
+    pdf.ln(1)
+    if not dispatches:
+        pdf.set_font("Helvetica", "I", 9.5)
+        pdf.cell(0, 6, _pdf_safe("No prior outreach attempts logged yet."), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    else:
+        d_headers = ["Channel", "Status", "Target", "Timestamp"]
+        d_widths = [32, 36, 72, 46]
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.set_fill_color(226, 232, 240)
+        for h, w in zip(d_headers, d_widths):
+            pdf.cell(w, 6.5, _pdf_safe(h), border=1, fill=True)
+        pdf.ln()
+        pdf.set_font("Helvetica", "", 8.5)
+        for d in dispatches[:15]:
+            target_val = d.recipient_email or d.recipient_phone or d.escalation_portal
+            row_vals = [
+                d.channel.upper(),
+                d.delivery_status,
+                str(target_val)[:40],
+                d.timestamp[:19],
+            ]
+            for val, w in zip(row_vals, d_widths):
+                pdf.cell(w, 6, _pdf_safe(val), border=1)
+            pdf.ln()
+
+    pdf.ln(4)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.cell(0, 7, _pdf_safe("4. Higher Authority Filing Channels"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.multi_cell(
+        0,
+        5,
+        _pdf_safe(
+            f"- Food Safety (FSSAI Food Safety Connect): Toll-Free 1800-112-100 | https://fssai.gov.in/food-safety-connect\n"
+            f"- Consumer Helpline (PGs, Hostels, Malls, Private Services): 1915 / WhatsApp 8800001915 | https://consumerhelpline.gov.in/\n"
+            f"- Municipal / Govt Civic Helpline (CPGRAMS / City 1913): 1913 | https://pgportal.gov.in/"
+        ),
+    )
 
     return bytes(pdf.output())

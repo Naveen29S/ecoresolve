@@ -133,7 +133,7 @@ export default function VenueShieldPage() {
         private_window_hours: windowHours,
       });
       setClaimMessage(
-        `Reputation Shield active for ${saved.venue_name}. Issues route privately to you for ${saved.private_window_hours} hours before public escalation.`
+        `Reputation Shield active for ${saved.venue_name}. Issues route privately to you for ${saved.private_window_hours} hours before higher authority reporting.`
       );
       setPlaceId("");
       setVenueName("");
@@ -169,7 +169,7 @@ export default function VenueShieldPage() {
                   Claim Venue (Reputation Shield)
                 </h1>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Private businesses fix customer issues quietly before public escalation
+                  Private businesses fix customer issues quietly before higher authority reporting
                 </p>
               </div>
             </div>
@@ -199,7 +199,7 @@ export default function VenueShieldPage() {
               <span>Reputation Shield Protection</span>
             </div>
             <h2 className="mt-2 text-lg font-bold text-slate-900 dark:text-white">
-              Fix complaints directly within 4–24 hours before FSSAI or Consumer Helpline escalation
+              Fix complaints directly within 4–24 hours before reporting to Food Safety or Consumer Helpline
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               Private hostels, PGs, malls, restaurants, supermarkets, and party halls claim their venue to
@@ -222,7 +222,7 @@ export default function VenueShieldPage() {
 
           <div className="flex flex-col justify-between rounded-3xl border border-slate-200/90 bg-white p-5 shadow-sm md:col-span-3 dark:border-slate-800 dark:bg-slate-900/80">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Fixed Before Escalation
+              Fixed Before Deadline
             </span>
             <p className="font-mono text-3xl font-bold text-emerald-600 dark:text-emerald-400">
               {data?.total_prevented_escalations ?? 0}
@@ -413,7 +413,7 @@ export default function VenueShieldPage() {
                 <div className="flex items-center gap-2">
                   <BadgeCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                    Protected Venues &amp; Pre-Escalation Complaints
+                    Protected Venues &amp; Private Complaints
                   </h2>
                 </div>
                 <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
@@ -426,7 +426,7 @@ export default function VenueShieldPage() {
               ) : !data || data.claimed_venues.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
                   No private venues claimed yet. Claim your venue on the left or pick an active private
-                  venue below to resolve issues before regulatory escalation.
+                  venue below to resolve issues before higher authority reporting.
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -490,7 +490,7 @@ export default function VenueShieldPage() {
                                 </div>
                                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                                   {t.category} · Target {formatReadableDateTime(t.sla.deadline_iso)} ·
-                                  Escalates to {t.dispatch.escalation_portal} if unresolved
+                                  Higher Authority Backup: {t.dispatch.escalation_portal}
                                 </p>
                               </div>
                               <div className="flex items-center gap-1.5">
@@ -532,7 +532,7 @@ export default function VenueShieldPage() {
                   </h2>
                 </div>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Click &ldquo;Claim Venue&rdquo; to take ownership before regulatory escalation
+                  Click &ldquo;Claim Venue&rdquo; to take ownership before higher authority reporting
                 </span>
               </div>
 
@@ -555,7 +555,7 @@ export default function VenueShieldPage() {
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                        {t.title} — At risk of escalating to {t.dispatch.escalation_portal}
+                        {t.title} — Higher authority backup: {t.dispatch.escalation_portal}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">

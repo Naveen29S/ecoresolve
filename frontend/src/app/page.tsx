@@ -10,9 +10,11 @@ import TicketQueue from "@/components/TicketQueue";
 import AnalyticsCharts from "@/components/AnalyticsCharts";
 import EmailComposerModal from "@/components/EmailComposerModal";
 import EcoReportModal from "@/components/EcoReportModal";
+import PgComplaintModal from "@/components/PgComplaintModal";
+import HigherAuthorityModal from "@/components/HigherAuthorityModal";
+import { useAuth } from "@/components/AuthProvider";
 import {
   CallHelplineModal,
-  EscalateModal,
   ResolveIssueModal,
 } from "@/components/IssueActionModals";
 import {
@@ -29,7 +31,9 @@ import {
 } from "@/lib/api";
 
 export default function CommandCenterPage() {
+  const { user } = useAuth();
   const [sector, setSector] = useState<SectorFilter>("all");
+  const [onlyMine, setOnlyMine] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -41,46 +45,54 @@ export default function CommandCenterPage() {
 
   // Interactive Feature Modals
   const [emailModalTicket, setEmailModalTicket] = useState<Ticket | null>(null);
+  const [pgModalTicket, setPgModalTicket] = useState<Ticket | null>(null);
   const [callModalTicket, setCallModalTicket] = useState<Ticket | null>(null);
-  const [escalateModalTicket, setEscalateModalTicket] = useState<Ticket | null>(null);
+  const [higherAuthModalTicket, setHigherAuthModalTicket] = useState<Ticket | null>(null);
   const [resolveModalTicket, setResolveModalTicket] = useState<Ticket | null>(null);
   const [ecoReportOpen, setEcoReportOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
 
-  const loadDashboard = useCallback(async (activeSector: SectorFilter, quiet = false) => {
-    if (quiet) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-
-    const [tRes, aRes, nRes] = await Promise.all([
-      fetchTickets({ sector: activeSector }),
-      fetchAnalytics(activeSector),
-      fetchNotifications(false),
-    ]);
-
-    setTickets(tRes.data.tickets);
-    setAnalytics(aRes.data);
-    setNotifications(nRes.data.notifications);
-    setUnreadCount(nRes.data.unread_count);
-    setIsLiveBackend(tRes.isLive && aRes.isLive);
-
-    setSelectedTicketId((prev) => {
-      if (prev && tRes.data.tickets.some((t) => t.ticket_id === prev)) {
-        return prev;
+  const loadDashboard = useCallback(
+    async (activeSector: SectorFilter, quiet = false, mineFlag = onlyMine) => {
+      if (quiet) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
       }
-      return tRes.data.tickets[0]?.ticket_id ?? null;
-    });
 
-    setIsLoading(false);
-    setIsRefreshing(false);
-  }, []);
+      const [tRes, aRes, nRes] = await Promise.all([
+        fetchTickets({
+          sector: activeSector,
+          mine: mineFlag,
+          reporter_email: mineFlag && user?.email ? user.email : undefined,
+        }),
+        fetchAnalytics(activeSector),
+        fetchNotifications(false),
+      ]);
+
+      setTickets(tRes.data.tickets);
+      setAnalytics(aRes.data);
+      setNotifications(nRes.data.notifications);
+      setUnreadCount(nRes.data.unread_count);
+      setIsLiveBackend(tRes.isLive && aRes.isLive);
+
+      setSelectedTicketId((prev) => {
+        if (prev && tRes.data.tickets.some((t) => t.ticket_id === prev)) {
+          return prev;
+        }
+        return tRes.data.tickets[0]?.ticket_id ?? null;
+      });
+
+      setIsLoading(false);
+      setIsRefreshing(false);
+    },
+    [onlyMine, user?.email]
+  );
 
   useEffect(() => {
-    void loadDashboard(sector, false);
-  }, [sector, loadDashboard]);
+    void loadDashboard(sector, false, onlyMine);
+  }, [sector, onlyMine, loadDashboard]);
 
   const handleMarkRead = async (id: string) => {
     setNotifications((prev) =>
@@ -203,9 +215,20 @@ export default function CommandCenterPage() {
                   selectedTicketId={selectedTicketId}
                   onSelectTicket={setSelectedTicketId}
                   onOpenEmailModal={setEmailModalTicket}
+                  onOpenPgModal={setPgModalTicket}
                   onOpenCallModal={setCallModalTicket}
-                  onOpenEscalateModal={setEscalateModalTicket}
+                  onOpenEscalateModal={setHigherAuthModalTicket}
                   onOpenResolveModal={setResolveModalTicket}
+                  onlyMine={onlyMine}
+                  onToggleOnlyMine={() => {
+                    if (!user?.email) {
+                      setPdfNotice("Sign in first to filter My Complaints.");
+                      setTimeout(() => setPdfNotice(null), 3500);
+                      return;
+                    }
+                    setOnlyMine((prev) => !prev);
+                  }}
+                  signedInEmail={user?.email}
                 />
               </div>
             </section>
@@ -223,6 +246,13 @@ export default function CommandCenterPage() {
         onSent={() => void loadDashboard(sector, true)}
       />
 
+      <PgComplaintModal
+        isOpen={Boolean(pgModalTicket)}
+        onClose={() => setPgModalTicket(null)}
+        ticket={pgModalTicket}
+        onDispatched={() => void loadDashboard(sector, true)}
+      />
+
       <CallHelplineModal
         isOpen={Boolean(callModalTicket)}
         onClose={() => setCallModalTicket(null)}
@@ -230,11 +260,11 @@ export default function CommandCenterPage() {
         onLogged={() => void loadDashboard(sector, true)}
       />
 
-      <EscalateModal
-        isOpen={Boolean(escalateModalTicket)}
-        onClose={() => setEscalateModalTicket(null)}
-        ticket={escalateModalTicket}
-        onEscalated={() => void loadDashboard(sector, true)}
+      <HigherAuthorityModal
+        isOpen={Boolean(higherAuthModalTicket)}
+        onClose={() => setHigherAuthModalTicket(null)}
+        ticket={higherAuthModalTicket}
+        onReported={() => void loadDashboard(sector, true)}
       />
 
       <ResolveIssueModal

@@ -387,11 +387,12 @@ export default function EmailComposerModal({
                 <div className="flex items-center gap-2 font-bold">
                   <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   <span>
-                    {sentResult.delivery_status === "sent_smtp"
-                      ? `Email sent directly to ${sentResult.recipient_email}${
-                          sentResult.has_attachment ? ` with ${sentResult.attachment_name}` : ""
+                    {sentResult.delivery_status === "sent_resend" ||
+                    sentResult.delivery_status === "sent_smtp"
+                      ? `Email sent with attachment to ${sentResult.recipient_email}${
+                          sentResult.has_attachment ? ` (${sentResult.attachment_name})` : ""
                         }!`
-                      : `Notice saved & ready for ${sentResult.recipient_email}${
+                      : `Notice saved for ${sentResult.recipient_email}${
                           sentResult.has_attachment ? ` (${sentResult.attachment_name})` : ""
                         }.`}
                   </span>

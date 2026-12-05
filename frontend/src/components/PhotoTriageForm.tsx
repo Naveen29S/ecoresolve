@@ -4,14 +4,17 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  Building2,
   Camera,
   CheckCircle2,
   Compass,
   ExternalLink,
+  FileDown,
   GitMerge,
   Loader2,
   Mail,
   MapPin,
+  MessageCircle,
   Mic,
   MicOff,
   Phone,
@@ -24,11 +27,16 @@ import { useAuth } from "@/components/AuthProvider";
 import CameraCaptureModal from "@/components/CameraCaptureModal";
 import ContactDispatchCard from "@/components/ContactDispatchCard";
 import EmailComposerModal from "@/components/EmailComposerModal";
+import ManualPgModal from "@/components/ManualPgModal";
+import PgComplaintModal from "@/components/PgComplaintModal";
 import {
+  downloadEvidencePackPdf,
+  fetchPgs,
   resolvePlace,
   submitIssue,
   type BoundingBoxDetection,
   type IssueCreateResponse,
+  type PgDirectoryEntry,
   type PlaceResolveResponse,
   type ServiceSector,
 } from "@/lib/api";
@@ -179,6 +187,9 @@ export default function PhotoTriageForm() {
   const [boundingBoxes, setBoundingBoxes] = useState<BoundingBoxDetection[]>([]);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [pgModalOpen, setPgModalOpen] = useState(false);
+  const [manualPgOpen, setManualPgOpen] = useState(false);
+  const [savedPgs, setSavedPgs] = useState<PgDirectoryEntry[]>([]);
 
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -200,6 +211,10 @@ export default function PhotoTriageForm() {
       setReporterName(user.name);
     }
   }, [user?.name]);
+
+  useEffect(() => {
+    void fetchPgs().then((res) => setSavedPgs(res.data.pgs));
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -363,6 +378,9 @@ export default function PhotoTriageForm() {
       const formData = new FormData();
       formData.append("description", description.trim() || voiceTranscript.trim());
       formData.append("reporter_name", reporterName.trim() || "Anonymous Reporter");
+      if (user?.email) {
+        formData.append("reporter_email", user.email);
+      }
       formData.append("auto_dispatch", "true");
 
       if (voiceTranscript.trim()) {
@@ -446,22 +464,32 @@ export default function PhotoTriageForm() {
         <div className="space-y-5 lg:col-span-7">
           {/* Step 1: Place Search / GPS */}
           <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-sm shadow-slate-200/60 dark:border-slate-800/90 dark:bg-slate-900/80 dark:shadow-black/25">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-blue-600 dark:text-blue-400" />
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                   1. Find the Place or Use Your Location
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={handleUseGps}
-                disabled={resolvingPlace}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-blue-500/50 dark:hover:text-blue-300"
-              >
-                <Compass className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                <span>Use My Location</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setManualPgOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>+ Add PG / Hostel Manually</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUseGps}
+                  disabled={resolvingPlace}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-blue-500/50 dark:hover:text-blue-300"
+                >
+                  <Compass className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>Use My Location</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-col gap-2 sm:flex-row">
@@ -498,10 +526,10 @@ export default function PhotoTriageForm() {
 
             <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
               {[
+                ...(savedPgs.slice(0, 2).map((pg) => pg.pg_name)),
                 "Phoenix Marketcity Mall",
                 "FreshMart Express Supermarket",
                 "Rajiv Gandhi Government General Hospital",
-                "Royal Orchid Party & Marriage Hall",
               ].map((sample) => (
                 <button
                   key={sample}
@@ -790,35 +818,55 @@ export default function PhotoTriageForm() {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  onClick={() => setPgModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>Send to Owner (Email / WhatsApp / Call)</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setEmailModalOpen(true)}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>AI Write &amp; Send Email</span>
+                  <span>Send Email with Attachment</span>
                 </button>
-                <a
-                  href={submissionResult.dispatch_links.mailto_link}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200"
-                >
-                  <Mail className="h-3.5 w-3.5" />
-                  <span>Open Email App</span>
-                </a>
+                {submissionResult.dispatch_links.whatsapp_link && (
+                  <a
+                    href={submissionResult.dispatch_links.whatsapp_link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>Send on WhatsApp</span>
+                  </a>
+                )}
                 {submissionResult.dispatch_links.tel_link && (
                   <a
                     href={submissionResult.dispatch_links.tel_link}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     <Phone className="h-3.5 w-3.5" />
-                    <span>Call Now</span>
+                    <span>Call to Raise Dispute</span>
                   </a>
                 )}
+                <button
+                  type="button"
+                  onClick={() => void downloadEvidencePackPdf(submissionResult.ticket.ticket_id)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200"
+                >
+                  <FileDown className="h-3.5 w-3.5" />
+                  <span>Evidence Pack PDF</span>
+                </button>
                 <a
                   href={submissionResult.dispatch_links.escalation_url}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
                 >
-                  <span>Government Helpdesk</span>
+                  <span>Higher Authority Backup</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
               </div>
@@ -846,6 +894,45 @@ export default function PhotoTriageForm() {
         isOpen={emailModalOpen}
         onClose={() => setEmailModalOpen(false)}
         ticket={submissionResult?.ticket || null}
+      />
+
+      <PgComplaintModal
+        isOpen={pgModalOpen}
+        onClose={() => setPgModalOpen(false)}
+        ticket={submissionResult?.ticket || null}
+      />
+
+      <ManualPgModal
+        isOpen={manualPgOpen}
+        onClose={() => setManualPgOpen(false)}
+        initialName={placeQuery}
+        onSaved={(pg) => {
+          setSavedPgs((prev) => [pg, ...prev.filter((x) => x.id !== pg.id)]);
+          setPlaceQuery(pg.pg_name);
+          setResolvedPlace({
+            place_id: pg.id,
+            venue_name: pg.pg_name,
+            formatted_address: pg.address,
+            primary_type: "hostel",
+            service_sector: "private",
+            venue_type: "private_hostel_pg",
+            lat: 12.9012,
+            lng: 80.2279,
+            venue_contact: {
+              official_phone: pg.primary_phone,
+              additional_phones: pg.additional_phones,
+              official_email: pg.owner_email,
+              website_uri: pg.website_or_blog_url || pg.google_maps_url,
+              contact_source: "pg_directory",
+            },
+            assigned_authority: `${pg.pg_name} Management`,
+            escalation_portal: "National Consumer Helpline (1915)",
+            escalation_url: "https://consumerhelpline.gov.in/",
+            escalation_helpline: "1915",
+            from_cache: false,
+            candidates: [],
+          });
+        }}
       />
     </div>
   );

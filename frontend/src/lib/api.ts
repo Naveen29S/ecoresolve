@@ -19,8 +19,14 @@ export interface TicketLocation {
   lng: number;
 }
 
+export interface PhoneEntry {
+  label: string;
+  number: string;
+}
+
 export interface VenueContact {
   official_phone: string | null;
+  additional_phones?: PhoneEntry[];
   official_email: string | null;
   website_uri: string | null;
   contact_source: string;
@@ -85,6 +91,7 @@ export interface Ticket {
   photo_url?: string | null;
   proof_photo_url?: string | null;
   voice_transcript?: string | null;
+  reporter_email?: string | null;
   ai_analysis?: Record<string, unknown> | null;
   timeline: TimelineEvent[];
   created_at: string;
@@ -227,6 +234,8 @@ export interface DispatchRecord {
   body_text: string;
   mailto_link: string;
   tel_link?: string | null;
+  whatsapp_link?: string | null;
+  evidence_pack_pdf_url?: string | null;
   escalation_portal: string;
   escalation_url: string;
   escalation_helpline: string;
@@ -296,6 +305,8 @@ export interface AITriageResult {
 export interface DispatchLinks {
   mailto_link: string;
   tel_link?: string | null;
+  whatsapp_link?: string | null;
+  evidence_pack_pdf_url?: string | null;
   escalation_portal: string;
   escalation_url: string;
   escalation_helpline: string;
@@ -805,8 +816,8 @@ const PREVIEW_NOTIFICATIONS: NotificationItem[] = [
     ticket_id: "ECO-2051",
     service_sector: "private",
     type: "sla_breach",
-    title: "SLA Breached — Escalated to FSSAI",
-    message: "Spice Garden Family Restaurant (ECO-2051) breached its 2h Critical SLA and was escalated to FSSAI Food Safety Connect.",
+    title: "Late — Sent to Food Safety (FSSAI)",
+    message: "Spice Garden Family Restaurant (ECO-2051) missed its 2-hour fix deadline and was sent to FSSAI Food Safety Connect.",
     is_read: false,
     created_at: "2026-12-04T12:40:00+05:30",
   },
@@ -984,6 +995,8 @@ export async function fetchTickets(params: {
   category?: string;
   priority?: string;
   search?: string;
+  reporter_email?: string;
+  mine?: boolean;
 }): Promise<ApiResult<{ tickets: Ticket[]; total: number; sector: string }>> {
   const qs = new URLSearchParams();
   if (params.sector) qs.set("sector", params.sector);
@@ -991,9 +1004,12 @@ export async function fetchTickets(params: {
   if (params.category && params.category !== "all") qs.set("category", params.category);
   if (params.priority && params.priority !== "all") qs.set("priority", params.priority);
   if (params.search) qs.set("search", params.search);
+  if (params.reporter_email) qs.set("reporter_email", params.reporter_email);
+  if (params.mine) qs.set("mine", "true");
 
   try {
     const res = await fetch(`${API_BASE_URL}/api/tickets?${qs.toString()}`, {
+      headers: authHeaders(),
       cache: "no-store",
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1012,6 +1028,10 @@ export async function fetchTickets(params: {
     }
     if (params.priority && params.priority !== "all") {
       items = items.filter((t) => t.priority === params.priority);
+    }
+    if (params.reporter_email) {
+      const targetEmail = params.reporter_email.toLowerCase();
+      items = items.filter((t) => (t.reporter_email || "").toLowerCase() === targetEmail);
     }
     if (params.search) {
       const q = params.search.toLowerCase();
@@ -1305,8 +1325,8 @@ export async function fetchTicketDetail(
                   {
                     stage: "Escalated",
                     timestamp: fallback.updated_at,
-                    actor: "EcoResolve SLA Engine",
-                    note: `SLA breached. Escalated to ${fallback.dispatch.escalation_portal}.`,
+                    actor: "EcoResolve Deadline Monitor",
+                    note: `Fix deadline missed. Sent to Higher Authority: ${fallback.dispatch.escalation_portal}.`,
                   },
                 ]
               : []),
@@ -1366,12 +1386,14 @@ export async function fetchTicketDetail(
 export async function dispatchTicket(
   ticketId: string,
   payload: {
-    channel: "email" | "call" | "escalate" | "all";
+    channel: "email" | "whatsapp" | "call" | "escalate" | "all";
     custom_message?: string;
     custom_subject?: string;
     custom_body?: string;
     recipient_email?: string;
+    recipient_phone?: string;
     attach_photo?: boolean;
+    attach_pdf?: boolean;
     sender_email?: string;
     sender_name?: string;
   }
@@ -1392,7 +1414,7 @@ export async function updateTicketStatus(
   const isForm = typeof FormData !== "undefined" && payload instanceof FormData;
   const res = await fetch(`${API_BASE_URL}/api/tickets/${ticketId}/status`, {
     method: "PATCH",
-    headers: isForm ? undefined : { "Content-Type": "application/json" },
+    headers: isForm ? authHeaders() : authHeaders({ "Content-Type": "application/json" }),
     body: isForm ? payload : JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`Status update failed (${res.status})`);
@@ -1490,4 +1512,164 @@ export async function downloadNaacAuditPdf(sector: SectorFilter = "all"): Promis
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+export interface PgDirectoryEntry {
+  id: string;
+  pg_name: string;
+  address: string;
+  area: string;
+  owner_name: string;
+  primary_phone: string | null;
+  additional_phones: PhoneEntry[];
+  owner_email: string | null;
+  website_or_blog_url: string | null;
+  google_maps_url: string | null;
+  verified_by_owner: boolean;
+  created_by?: string | null;
+  created_at: string;
+}
+
+export interface PgCreatePayload {
+  pg_name: string;
+  address: string;
+  area?: string;
+  owner_name?: string;
+  primary_phone?: string;
+  additional_phones?: PhoneEntry[];
+  owner_email?: string;
+  website_or_blog_url?: string;
+  google_maps_url?: string;
+  verified_by_owner?: boolean;
+}
+
+export interface ExtractContactResponse {
+  url: string;
+  pg_name_hint?: string | null;
+  emails: string[];
+  phones: PhoneEntry[];
+  whatsapp_links: string[];
+  address_hint?: string | null;
+  source_status: string;
+}
+
+const PREVIEW_PGS: PgDirectoryEntry[] = [
+  {
+    id: "PG-CH-001",
+    pg_name: "Aadhya Elite PG",
+    address: "18 Rajiv Gandhi Salai (OMR), Sholinganallur, Chennai, Tamil Nadu 600119",
+    area: "Sholinganallur",
+    owner_name: "Ramesh Babu",
+    primary_phone: "+91 74060 63344",
+    additional_phones: [
+      { label: "Hostel Warden", number: "+91 98401 22110" },
+      { label: "Reception Desk", number: "+91 44 2450 1122" },
+    ],
+    owner_email: "warden@aadhyaelitepg-demo.in",
+    website_or_blog_url: "https://aadhyaelitepg.blogspot.com",
+    google_maps_url: "https://maps.google.com/?q=Aadhya+Elite+PG+Sholinganallur+Chennai",
+    verified_by_owner: false,
+    created_at: "2026-12-05T09:00:00+05:30",
+  },
+  {
+    id: "PG-CH-002",
+    pg_name: "Sunrise Men's PG & Hostel",
+    address: "14 Anna Salai, Guindy, Chennai, Tamil Nadu 600032",
+    area: "Guindy",
+    owner_name: "Karthik Sundaram",
+    primary_phone: "+91 44 2234 5678",
+    additional_phones: [
+      { label: "Owner Mobile", number: "+91 98400 34567" },
+      { label: "Night Supervisor", number: "+91 98400 99812" },
+    ],
+    owner_email: "support@sunrisepg-demo.in",
+    website_or_blog_url: "https://sunrisepg-demo.in",
+    google_maps_url: "https://maps.google.com/?q=Sunrise+Mens+PG+Guindy+Chennai",
+    verified_by_owner: true,
+    created_at: "2026-12-05T09:00:00+05:30",
+  },
+];
+
+export async function fetchPgs(q?: string): Promise<ApiResult<{ pgs: PgDirectoryEntry[]; total: number }>> {
+  const qs = new URLSearchParams();
+  if (q && q.trim()) qs.set("q", q.trim());
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/pgs?${qs.toString()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return { data: await res.json(), isLive: true };
+  } catch {
+    const low = (q || "").trim().toLowerCase();
+    const list = low
+      ? PREVIEW_PGS.filter(
+          (p) =>
+            p.pg_name.toLowerCase().includes(low) ||
+            p.address.toLowerCase().includes(low) ||
+            p.area.toLowerCase().includes(low)
+        )
+      : PREVIEW_PGS;
+    return { data: { pgs: list, total: list.length }, isLive: false };
+  }
+}
+
+export async function createPg(payload: PgCreatePayload): Promise<PgDirectoryEntry> {
+  const res = await fetch(`${API_BASE_URL}/api/pgs`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Could not save PG entry" }));
+    throw new Error(err.detail || `Could not save PG entry (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function extractPgContacts(url: string): Promise<ExtractContactResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/pgs/extract-contact`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ url }),
+  });
+  if (!res.ok) {
+    throw new Error(`Could not scan link (${res.status})`);
+  }
+  return res.json();
+}
+
+export function getEvidencePackPdfUrl(ticketId: string): string {
+  return `${API_BASE_URL}/api/tickets/${encodeURIComponent(ticketId)}/evidence-pack.pdf`;
+}
+
+export async function downloadEvidencePackPdf(ticketId: string): Promise<void> {
+  const res = await fetch(getEvidencePackPdfUrl(ticketId), { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`Could not generate Evidence Pack PDF (${res.status})`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${ticketId.toLowerCase()}-evidence-pack.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function syncSupabaseProfile(payload: {
+  id?: string;
+  email: string;
+  full_name?: string;
+  role?: string;
+  phone?: string;
+}): Promise<void> {
+  try {
+    await fetch(`${API_BASE_URL}/api/auth/profile`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Non-blocking sync if backend is offline
+  }
 }

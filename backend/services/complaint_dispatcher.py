@@ -26,8 +26,15 @@ except ImportError:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 from config import Settings, get_settings, resolve_escalation_channel
-from db.database import create_notification, get_connection, now_ist_iso, row_to_ticket
+from db.database import (
+    create_notification,
+    fetch_dispatches_for_ticket,
+    get_connection,
+    now_ist_iso,
+    row_to_ticket,
+)
 from schemas import DispatchLinks, DispatchRecordResponse, EmailDraftResponse, TicketResponse
+from services.pdf_report_service import build_ticket_evidence_pack_pdf
 
 
 class _GeminiEmailDraft(BaseModel):
@@ -45,6 +52,42 @@ def build_tel_link(phone: Optional[str]) -> Optional[str]:
         return None
     cleaned = "".join(ch for ch in phone if ch.isdigit() or ch == "+")
     return f"tel:{cleaned}" if cleaned else None
+
+
+def _whatsapp_digits(phone: Optional[str]) -> Optional[str]:
+    if not phone:
+        return None
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if not digits:
+        return None
+    if digits.startswith("0") and len(digits) == 11:
+        digits = "91" + digits[1:]
+    elif len(digits) == 10:
+        digits = "91" + digits
+    return digits
+
+
+def build_whatsapp_link(
+    phone: Optional[str],
+    ticket: TicketResponse,
+    public_photo_url: Optional[str] = None,
+    evidence_pdf_url: Optional[str] = None,
+) -> Optional[str]:
+    digits = _whatsapp_digits(phone)
+    if not digits:
+        return None
+    lines = [
+        f"EcoResolve Complaint Notice (#{ticket.ticket_id})",
+        f"Location: {ticket.location.venue_name} ({ticket.location.formatted_address})",
+        f"Category: {ticket.category} | Priority: {ticket.priority}",
+        f"Issue: {ticket.description[:260]}",
+    ]
+    if public_photo_url:
+        lines.append(f"Photo Proof: {public_photo_url}")
+    if evidence_pdf_url:
+        lines.append(f"Full Evidence PDF: {evidence_pdf_url}")
+    lines.append("Please inspect and resolve before the fix deadline.")
+    return f"https://wa.me/{digits}?text={quote(chr(10).join(lines))}"
 
 
 def resolve_ticket_attachment(
@@ -196,13 +239,24 @@ def format_complaint_email_html(
 
 
 def build_dispatch_links(ticket: TicketResponse) -> DispatchLinks:
+    cfg = get_settings()
     esc = resolve_escalation_channel(
         ticket.service_sector, ticket.venue_type, ticket.category
     )
     subject, body = format_complaint_email(ticket)
+    public_photo = resolve_public_photo_url(ticket.photo_url, cfg.public_api_base_url)
+    evidence_pdf = (
+        f"{cfg.public_api_base_url}/api/tickets/{ticket.ticket_id}/evidence-pack.pdf"
+        if cfg.public_api_base_url
+        else f"/api/tickets/{ticket.ticket_id}/evidence-pack.pdf"
+    )
     return DispatchLinks(
         mailto_link=build_mailto_link(ticket.venue_contact.official_email, subject, body),
         tel_link=build_tel_link(ticket.venue_contact.official_phone),
+        whatsapp_link=build_whatsapp_link(
+            ticket.venue_contact.official_phone, ticket, public_photo, evidence_pdf
+        ),
+        evidence_pack_pdf_url=evidence_pdf,
         escalation_portal=esc["escalation_portal"],
         escalation_url=esc["escalation_url"],
         escalation_helpline=esc["helpline"],
@@ -415,6 +469,7 @@ def _send_smtp_sync(
     attachment_bytes: Optional[bytes] = None,
     attachment_name: Optional[str] = None,
     attachment_mime: str = "image/jpeg",
+    extra_attachments: Optional[List[Tuple[bytes, str, str]]] = None,
 ) -> None:
     msg = EmailMessage()
     msg["From"] = from_header
@@ -431,6 +486,14 @@ def _send_smtp_sync(
             maintype=maintype or "image",
             subtype=subtype or "jpeg",
             filename=attachment_name,
+        )
+    for eb, ename, emime in extra_attachments or []:
+        maintype, _, subtype = emime.partition("/")
+        msg.add_attachment(
+            eb,
+            maintype=maintype or "application",
+            subtype=subtype or "pdf",
+            filename=ename,
         )
 
     with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
@@ -452,8 +515,9 @@ def _send_resend_sync(
     attachment_bytes: Optional[bytes] = None,
     attachment_name: Optional[str] = None,
     attachment_mime: str = "image/jpeg",
+    extra_attachments: Optional[List[Tuple[bytes, str, str]]] = None,
 ) -> Any:
-    """Deliver real HTML + text complaint email with optional photo attachment via official Resend SDK."""
+    """Deliver real HTML + text complaint email with photo & PDF attachments via official Resend SDK."""
     if resend is None:
         raise RuntimeError("resend package is not installed")
     resend.api_key = api_key
@@ -466,14 +530,25 @@ def _send_resend_sync(
     }
     if reply_to:
         params["reply_to"] = reply_to
+    attachments: List[Dict[str, Any]] = []
     if attachment_bytes and attachment_name:
-        params["attachments"] = [
+        attachments.append(
             {
                 "filename": attachment_name,
                 "content": list(attachment_bytes),
                 "content_type": attachment_mime,
             }
-        ]
+        )
+    for eb, ename, emime in extra_attachments or []:
+        attachments.append(
+            {
+                "filename": ename,
+                "content": list(eb),
+                "content_type": emime,
+            }
+        )
+    if attachments:
+        params["attachments"] = attachments
     return resend.Emails.send(params)  # type: ignore[arg-type]
 
 
@@ -484,7 +559,9 @@ async def dispatch_ticket_complaint(
     custom_subject: Optional[str] = None,
     custom_body: Optional[str] = None,
     recipient_email_override: Optional[str] = None,
+    recipient_phone_override: Optional[str] = None,
     attach_photo: bool = True,
+    attach_pdf: bool = True,
     sender_session: Optional[Dict[str, Any]] = None,
     sender_email_override: Optional[str] = None,
     sender_name_override: Optional[str] = None,
@@ -492,7 +569,7 @@ async def dispatch_ticket_complaint(
     db_path: Optional[Path] = None,
     settings: Optional[Settings] = None,
 ) -> Optional[DispatchRecordResponse]:
-    """Send or log official complaint email (with photo attachment & sender profile), call, or escalation."""
+    """Send or log official complaint email (with photo + PDF), WhatsApp photo link, call dispute, or higher-authority notice."""
     cfg = settings or get_settings()
     conn = await get_connection(db_path)
     try:
@@ -503,7 +580,7 @@ async def dispatch_ticket_complaint(
 
         ticket = row_to_ticket(row)
         target_email = recipient_email_override or ticket.venue_contact.official_email
-        target_phone = ticket.venue_contact.official_phone
+        target_phone = recipient_phone_override or ticket.venue_contact.official_phone
         esc = resolve_escalation_channel(
             ticket.service_sector, ticket.venue_type, ticket.category
         )
@@ -524,6 +601,26 @@ async def dispatch_ticket_complaint(
             else (None, None, "image/jpeg")
         )
         public_photo_url = resolve_public_photo_url(ticket.photo_url, cfg.public_api_base_url)
+        evidence_pdf_url = (
+            f"{cfg.public_api_base_url}/api/tickets/{ticket_id}/evidence-pack.pdf"
+            if cfg.public_api_base_url
+            else f"/api/tickets/{ticket_id}/evidence-pack.pdf"
+        )
+
+        extra_attachments: List[Tuple[bytes, str, str]] = []
+        if attach_pdf and channel in {"email", "all"}:
+            try:
+                existing_dispatches = await fetch_dispatches_for_ticket(ticket_id, db_path=db_path)
+                pdf_bytes = build_ticket_evidence_pack_pdf(
+                    ticket=ticket,
+                    dispatches=existing_dispatches,
+                    photo_bytes=img_bytes,
+                )
+                extra_attachments.append(
+                    (pdf_bytes, f"{ticket_id}-evidence-pack.pdf", "application/pdf")
+                )
+            except Exception as exc:
+                logger.warning("Could not attach Evidence Pack PDF: %s", exc)
 
         default_subject, default_body = format_complaint_email(
             ticket,
@@ -545,15 +642,20 @@ async def dispatch_ticket_complaint(
 
         mailto_link = build_mailto_link(target_email, subject, body)
         tel_link = build_tel_link(target_phone)
+        whatsapp_link = build_whatsapp_link(
+            target_phone, ticket, public_photo_url, evidence_pdf_url
+        )
 
         delivery_status = "logged_offline"
         if channel == "escalate":
             delivery_status = "escalated"
         elif channel == "call":
-            delivery_status = "call_initiated"
+            delivery_status = "call_dispute_logged"
+        elif channel == "whatsapp":
+            delivery_status = "whatsapp_link_ready"
         elif channel in {"email", "all"} and target_email:
             # 1) User's own SMTP credentials if supplied on login
-            # 2) Official Resend SDK (RESEND_API_KEY) for live cloud SaaS HTML email dispatch
+            # 2) Official Resend SDK (RESEND_API_KEY) for live cloud SaaS HTML email dispatch with photo + PDF
             # 3) Server SMTP when enabled (SMTP_HOST + DEMO_MODE=false)
             # 4) Safe offline dispatch log fallback
             user_smtp_host = sender_session.get("smtp_host") if sender_session else None
@@ -583,6 +685,7 @@ async def dispatch_ticket_complaint(
                         img_bytes,
                         img_name,
                         img_mime,
+                        extra_attachments,
                     )
                     delivery_status = "sent_smtp"
                 except Exception as exc:
@@ -602,6 +705,7 @@ async def dispatch_ticket_complaint(
                         img_bytes,
                         img_name,
                         img_mime,
+                        extra_attachments,
                     )
                     delivery_status = "sent_resend"
                 except Exception as exc:
@@ -629,6 +733,7 @@ async def dispatch_ticket_complaint(
                         img_bytes,
                         img_name,
                         img_mime,
+                        extra_attachments,
                     )
                     delivery_status = "sent_smtp"
                 except Exception as exc:
@@ -644,9 +749,9 @@ async def dispatch_ticket_complaint(
                 dispatch_id, ticket_id, channel, delivery_status,
                 recipient_email, recipient_phone, sender_email,
                 attachment_name, has_attachment,
-                subject, body_text, mailto_link, tel_link,
+                subject, body_text, mailto_link, tel_link, whatsapp_link,
                 escalation_portal, escalation_url, escalation_helpline, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dispatch_id,
@@ -656,12 +761,13 @@ async def dispatch_ticket_complaint(
                 target_email,
                 target_phone,
                 resolved_sender_email,
-                img_name,
-                1 if img_bytes else 0,
+                img_name or (f"{ticket_id}-evidence-pack.pdf" if extra_attachments else None),
+                1 if (img_bytes or extra_attachments) else 0,
                 subject,
                 body,
                 mailto_link,
                 tel_link,
+                whatsapp_link,
                 esc["escalation_portal"],
                 esc["escalation_url"],
                 esc["helpline"],
@@ -682,13 +788,41 @@ async def dispatch_ticket_complaint(
                 {
                     "stage": "Escalated",
                     "timestamp": now_iso,
-                    "actor": resolved_sender_name or "EcoResolve Escalation",
-                    "note": f"Escalated to {esc['escalation_portal']} ({esc['helpline']}).",
+                    "actor": resolved_sender_name or "Higher Authority Forwarder",
+                    "note": f"Sent to {esc['escalation_portal']} ({esc['helpline']}).",
                 }
             )
             notif_type = "escalation"
-            notif_title = f"Escalated {ticket_id} to {esc['escalation_portal']}"
-            notif_msg = f"Official escalation logged for {ticket.location.venue_name}."
+            notif_title = f"Sent {ticket_id} to {esc['escalation_portal']}"
+            notif_msg = f"Higher-authority report logged for {ticket.location.venue_name}."
+        elif channel == "whatsapp":
+            if new_status in ("Reported", "Contact Resolved"):
+                new_status = "Dispatched"
+            timeline.append(
+                {
+                    "stage": "Dispatched",
+                    "timestamp": now_iso,
+                    "actor": resolved_sender_name or "EcoResolve Alert Sender",
+                    "note": f"WhatsApp evidence link prepared for {target_phone or ticket.location.venue_name}.",
+                }
+            )
+            notif_type = "dispatch"
+            notif_title = f"WhatsApp Alert Prepared ({ticket_id})"
+            notif_msg = f"WhatsApp photo & evidence link prepared for {target_phone or ticket.location.venue_name}."
+        elif channel == "call":
+            if new_status in ("Reported", "Contact Resolved"):
+                new_status = "Dispatched"
+            timeline.append(
+                {
+                    "stage": "Dispatched",
+                    "timestamp": now_iso,
+                    "actor": resolved_sender_name or "EcoResolve Dispute Log",
+                    "note": f"Call dispute logged for {target_phone or ticket.location.venue_name}: {custom_message or 'Called owner regarding repair'}",
+                }
+            )
+            notif_type = "dispatch"
+            notif_title = f"Call Dispute Logged ({ticket_id})"
+            notif_msg = f"Recorded phone call dispute attempt to {target_phone or ticket.location.venue_name}."
         else:
             if new_status in ("Reported", "Contact Resolved"):
                 new_status = "Dispatched"
@@ -698,7 +832,7 @@ async def dispatch_ticket_complaint(
                 {
                     "stage": "Dispatched",
                     "timestamp": now_iso,
-                    "actor": resolved_sender_name or "EcoResolve Complaint Dispatcher",
+                    "actor": resolved_sender_name or "EcoResolve Alert Sender",
                     "note": f"Complaint sent via {channel}{sender_tag}{attach_tag} to {target_email or target_phone}.",
                 }
             )
@@ -753,12 +887,14 @@ async def dispatch_ticket_complaint(
             recipient_email=target_email,
             recipient_phone=target_phone,
             sender_email=resolved_sender_email,
-            attachment_name=img_name,
-            has_attachment=bool(img_bytes),
+            attachment_name=img_name or (f"{ticket_id}-evidence-pack.pdf" if extra_attachments else None),
+            has_attachment=bool(img_bytes or extra_attachments),
             subject=subject,
             body_text=body,
             mailto_link=mailto_link,
             tel_link=tel_link,
+            whatsapp_link=whatsapp_link,
+            evidence_pack_pdf_url=evidence_pdf_url,
             escalation_portal=esc["escalation_portal"],
             escalation_url=esc["escalation_url"],
             escalation_helpline=esc["helpline"],
