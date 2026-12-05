@@ -204,7 +204,7 @@ export default function Navbar({
             title={
               isLiveBackend
                 ? "Connected to live issue server"
-                : "Showing sample preview data"
+                : "Backend server offline — check connection"
             }
             className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold md:flex ${
               isLiveBackend
@@ -213,7 +213,7 @@ export default function Navbar({
             }`}
           >
             <Activity className="h-3 w-3" />
-            <span>{isLiveBackend ? "System Online" : "Sample Data"}</span>
+            <span>{isLiveBackend ? "System Online" : "Offline"}</span>
           </div>
 
           <ThemeToggle />

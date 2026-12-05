@@ -31,47 +31,106 @@ def client(tmp_path: Path):
         yield test_client
 
 
-def test_health_and_seeded_dual_sector_tickets(client: TestClient):
+def test_health_empty_startup_and_real_dual_sector_flow(client: TestClient):
     health = client.get("/api/health")
     assert health.status_code == 200
-    assert health.json()["total_tickets"] == 12
+    h_json = health.json()
+    assert h_json["total_tickets"] == 0
+    assert h_json["demo_mode"] is False
 
     all_res = client.get("/api/tickets?sector=all")
     assert all_res.status_code == 200
-    all_data = all_res.json()
-    assert all_data["total"] == 12
+    assert all_res.json()["total"] == 0
+
+    analytics_empty = client.get("/api/analytics?sector=all")
+    assert analytics_empty.status_code == 200
+    assert analytics_empty.json()["kpis"]["total_tickets"] == 0
+    assert len(analytics_empty.json()["sector_breakdown"]) == 2
+
+    # Register a real private PG contact and submit one real public + one real private complaint
+    pg_res = client.post(
+        "/api/pgs",
+        json={
+            "pg_name": "Vengamambam PG & Hostel",
+            "address": "V22, 3rd Floor, OMR, Chennai 600119",
+            "area": "Sholinganallur",
+            "owner_name": "Ramesh",
+            "primary_phone": "+91 63808 10309",
+            "owner_email": "owner@vengamambampg.in",
+        },
+    )
+    assert pg_res.status_code == 201
+
+    pub_create = client.post(
+        "/api/issues",
+        json={
+            "description": "Burst water pipe near Anna University Guindy Campus Block C",
+            "query": "Anna University Guindy Campus - Block C",
+            "reporter_name": "Arjun K",
+            "auto_dispatch": False,
+        },
+    )
+    assert pub_create.status_code == 201
+    pub_ticket = pub_create.json()["ticket"]
+    assert pub_ticket["ticket_id"] == "ECO-1001"
+    assert pub_ticket["service_sector"] == "public"
+
+    priv_create = client.post(
+        "/api/issues",
+        json={
+            "description": "Overhead drinking water tank overflowing on 3rd floor",
+            "query": "Vengamambam PG & Hostel",
+            "reporter_name": "Naveen S",
+            "auto_dispatch": False,
+        },
+    )
+    assert priv_create.status_code == 201
+    priv_ticket = priv_create.json()["ticket"]
+    assert priv_ticket["ticket_id"] == "ECO-1002"
+    assert priv_ticket["service_sector"] == "private"
+    assert priv_ticket["venue_contact"]["official_email"] == "owner@vengamambampg.in"
+    assert priv_ticket["eco_impact"]["unit"] == "liters"
+    assert priv_ticket["dispatch"]["escalation_portal"] == "National Consumer Helpline (1915)"
 
     pub_res = client.get("/api/tickets?sector=public")
     priv_res = client.get("/api/tickets?sector=private")
-    assert pub_res.status_code == 200
-    assert priv_res.status_code == 200
-    assert pub_res.json()["total"] == 6
-    assert priv_res.json()["total"] == 6
-
-    pub_types = {t["venue_type"] for t in pub_res.json()["tickets"]}
-    priv_types = {t["venue_type"] for t in priv_res.json()["tickets"]}
-    assert {"public_university", "public_subway", "public_road", "public_hospital"}.issubset(pub_types)
-    assert {"private_campus", "private_hostel_pg", "shopping_mall", "restaurant", "party_hall", "supermarket"}.issubset(priv_types)
-
-    # Verify ECO-2048 contract fields
-    eco_2048 = next(t for t in priv_res.json()["tickets"] if t["ticket_id"] == "ECO-2048")
-    assert eco_2048["venue_contact"]["official_email"] == "support@sunrisepg-demo.in"
-    assert eco_2048["duplicate_cluster"]["merged_report_count"] == 7
-    assert eco_2048["eco_impact"]["unit"] == "liters"
-    assert eco_2048["dispatch"]["escalation_portal"] == "National Consumer Helpline (1915)"
+    assert pub_res.json()["total"] == 1
+    assert priv_res.json()["total"] == 1
 
 
-def test_places_resolve_offline_public_and_private(client: TestClient):
-    # Private PG lookup
-    r_priv = client.get("/api/places/resolve", params={"query": "Sunrise Men's PG"})
+def test_places_resolve_real_pg_public_civic_and_no_fake_fabrication(client: TestClient):
+    # Register a real PG in pg_directory and resolve it
+    client.post(
+        "/api/pgs",
+        json={
+            "pg_name": "Adhiya Elite Mens PG",
+            "address": "OMR Main Rd, Sholinganallur, Chennai 600119",
+            "area": "Sholinganallur",
+            "owner_name": "Ramesh",
+            "primary_phone": "+91 63808 10309",
+            "owner_email": "contact@adhiyaelitepg.in",
+        },
+    )
+
+    r_priv = client.get("/api/places/resolve", params={"query": "Adhiya Elite Mens PG"})
     assert r_priv.status_code == 200
     priv = r_priv.json()
     assert priv["service_sector"] == "private"
-    assert priv["venue_contact"]["official_phone"] == "+91 44 2234 5678"
-    assert priv["venue_contact"]["official_email"] == "support@sunrisepg-demo.in"
+    assert priv["venue_contact"]["official_phone"] == "+91 63808 10309"
+    assert priv["venue_contact"]["official_email"] == "contact@adhiyaelitepg.in"
+    assert priv["venue_contact"]["contact_source"] == "pg_directory"
     assert "consumerhelpline.gov.in" in priv["escalation_url"]
 
-    # Public subway lookup
+    # Unlisted private venue must NOT fabricate fake phone/email
+    r_unknown = client.get("/api/places/resolve", params={"query": "Unlisted Corner Bakery"})
+    assert r_unknown.status_code == 200
+    unknown = r_unknown.json()
+    assert unknown["service_sector"] == "private"
+    assert unknown["venue_contact"]["official_phone"] is None
+    assert unknown["venue_contact"]["official_email"] is None
+    assert unknown["venue_contact"]["contact_source"] == "not_found_manual_entry_required"
+
+    # Real public civic lookup
     r_pub = client.get("/api/places/resolve", params={"query": "Kathipara Subway"})
     assert r_pub.status_code == 200
     pub = r_pub.json()
@@ -167,6 +226,19 @@ async def test_places_api_new_and_website_email_parser(tmp_path: Path):
 
 
 def test_create_issue_multipart_photo_duplicate_merge_and_dispatch(client: TestClient):
+    # Register real PG directory entry first
+    client.post(
+        "/api/pgs",
+        json={
+            "pg_name": "GreenView Ladies Hostel",
+            "address": "7 Gandhi Mandapam Rd, Kotturpuram, Chennai 600085",
+            "area": "Kotturpuram",
+            "owner_name": "Meenakshi",
+            "primary_phone": "+91 44 2447 3310",
+            "owner_email": "warden@greenviewhostel.org",
+        },
+    )
+
     # 1. Create new Private Hostel issue with uploaded photo
     fake_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
     resp1 = client.post(
@@ -201,8 +273,8 @@ def test_create_issue_multipart_photo_duplicate_merge_and_dispatch(client: TestC
     )
     assert dsp.status_code == 200
     dsp_data = dsp.json()
-    assert dsp_data["recipient_email"] == "warden@greenviewpg-demo.in"
-    assert dsp_data["mailto_link"].startswith("mailto:warden@greenviewpg-demo.in?subject=")
+    assert dsp_data["recipient_email"] == "warden@greenviewhostel.org"
+    assert dsp_data["mailto_link"].startswith("mailto:warden@greenviewhostel.org?subject=")
     assert dsp_data["tel_link"].startswith("tel:+914424473310")
     assert dsp_data["escalation_url"] == "https://consumerhelpline.gov.in/"
     assert dsp_data["delivery_status"] == "logged_offline"
@@ -223,22 +295,34 @@ def test_create_issue_multipart_photo_duplicate_merge_and_dispatch(client: TestC
     assert merged["ticket"]["duplicate_cluster"]["merged_report_count"] == 2
     assert merged["ticket"]["priority_score"] >= created["ticket"]["priority_score"]
 
-    # Confirm total ticket count only grew by 1 (12 -> 13)
+    # Confirm total ticket count only grew by 1 (0 -> 1)
     list_res = client.get("/api/tickets?sector=all")
-    assert list_res.json()["total"] == 13
+    assert list_res.json()["total"] == 1
 
 
 def test_status_update_eco_savings_and_analytics_and_notifications(client: TestClient):
-    # Resolve ECO-2048 (active 45L/hr leak, saved=315L) with proof photo upload
+    # Create a real water-leak issue first
+    issue_res = client.post(
+        "/api/issues",
+        json={
+            "description": "Main water supply pipe burst near Anna University Block C",
+            "query": "Anna University Guindy Campus - Block C",
+            "reporter_name": "Karthik",
+            "auto_dispatch": True,
+        },
+    )
+    assert issue_res.status_code == 201
+    tid = issue_res.json()["ticket"]["ticket_id"]
+
     before_analytics = client.get("/api/analytics?sector=all").json()
     before_water = before_analytics["kpis"]["water_saved_liters"]
 
     fake_proof = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
     patch_res = client.patch(
-        "/api/tickets/ECO-2048/status",
+        f"/api/tickets/{tid}/status",
         data={
             "status": "Resolved",
-            "note": "Replaced float valve and sealed tank overflow pipe.",
+            "note": "Replaced float valve and sealed pipe leak.",
             "actor": "Plumbing Technician Ravi",
         },
         files={"proof_photo": ("fixed_valve.jpg", fake_proof, "image/jpeg")},
@@ -247,13 +331,13 @@ def test_status_update_eco_savings_and_analytics_and_notifications(client: TestC
     resolved = patch_res.json()
     assert resolved["status"] == "Resolved"
     assert resolved["proof_photo_url"].startswith("/uploads/")
-    assert resolved["eco_impact"]["total_saved_estimate"] > 315.0
+    assert resolved["eco_impact"]["total_saved_estimate"] > 0
 
     # Verify ticket detail includes timeline, dispatches, and reports
-    detail = client.get("/api/tickets/ECO-2048")
+    detail = client.get(f"/api/tickets/{tid}")
     assert detail.status_code == 200
     d_json = detail.json()
-    assert len(d_json["reports"]) == 7
+    assert len(d_json["reports"]) == 1
     assert len(d_json["dispatches"]) >= 1
     assert any(ev["stage"] == "Resolved" for ev in d_json["ticket"]["timeline"])
 
@@ -261,20 +345,20 @@ def test_status_update_eco_savings_and_analytics_and_notifications(client: TestC
     after_analytics = client.get("/api/analytics?sector=all").json()
     assert after_analytics["kpis"]["water_saved_liters"] > before_water
     assert len(after_analytics["sector_breakdown"]) == 2
-    assert len(after_analytics["recurring_faults"]) > 0
-    assert len(after_analytics["department_scorecard"]) > 0
-    assert len(after_analytics["hotspots"]) == 12
+    assert len(after_analytics["recurring_faults"]) == 1
+    assert len(after_analytics["department_scorecard"]) == 1
+    assert len(after_analytics["hotspots"]) == 1
     assert len(after_analytics["eco_timeline"]) == 7
 
     # Sector-filtered analytics
     pub_analytics = client.get("/api/analytics?sector=public").json()
-    assert pub_analytics["kpis"]["total_tickets"] == 6
+    assert pub_analytics["kpis"]["total_tickets"] == 1
 
     # Notifications endpoint + mark read
     notif_res = client.get("/api/notifications")
     assert notif_res.status_code == 200
     n_data = notif_res.json()
-    assert n_data["unread_count"] >= 4
+    assert n_data["unread_count"] >= 2
     first_id = n_data["notifications"][0]["id"]
     mark = client.patch(f"/api/notifications/{first_id}/read")
     assert mark.status_code == 200
@@ -408,6 +492,30 @@ async def test_places_nearby_search_live_mock(tmp_path: Path):
 
 
 def test_auth_login_ai_email_draft_and_smtp_photo_attachment(client: TestClient):
+    # Register a real PG entry and create a real complaint
+    client.post(
+        "/api/pgs",
+        json={
+            "pg_name": "Vengamambam Residency PG",
+            "address": "V22, 3rd Floor, OMR, Chennai 600119",
+            "area": "Sholinganallur",
+            "owner_name": "Ramesh",
+            "primary_phone": "+91 63808 10309",
+            "owner_email": "owner@vengamambampg.in",
+        },
+    )
+    created_res = client.post(
+        "/api/issues",
+        json={
+            "description": "Overhead water tank overflowing continuously onto stairwell",
+            "query": "Vengamambam Residency PG",
+            "reporter_name": "Naveen Kumar",
+            "auto_dispatch": False,
+        },
+    )
+    assert created_res.status_code == 201
+    tid = created_res.json()["ticket"]["ticket_id"]
+
     # 1. Login with user email and SMTP App Password (auto-infers smtp.gmail.com)
     login_res = client.post(
         "/api/auth/login",
@@ -415,7 +523,7 @@ def test_auth_login_ai_email_draft_and_smtp_photo_attachment(client: TestClient)
             "email": "naveen.reporter@gmail.com",
             "name": "Naveen Kumar",
             "role": "Resident / Student",
-            "smtp_password": "app-password-demo",
+            "smtp_password": "app-password-secret",
         },
     )
     assert login_res.status_code == 200
@@ -430,17 +538,17 @@ def test_auth_login_ai_email_draft_and_smtp_photo_attachment(client: TestClient)
     assert me_res.status_code == 200
     assert me_res.json()["email"] == "naveen.reporter@gmail.com"
 
-    # 2. Attach complaint photo to seeded ticket ECO-2048 and draft email with AI
+    # 2. Attach complaint photo to ticket and draft email
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
     att_res = client.post(
-        "/api/tickets/ECO-2048/attach-photo",
+        f"/api/tickets/{tid}/attach-photo",
         files={"photo": ("tank_overflow.jpg", fake_jpg, "image/jpeg")},
     )
     assert att_res.status_code == 200
     assert att_res.json()["photo_url"].startswith("/uploads/")
 
     draft_res = client.post(
-        "/api/tickets/ECO-2048/draft-email",
+        f"/api/tickets/{tid}/draft-email",
         headers={"Authorization": f"Bearer {token}"},
         json={"tone": "urgent", "custom_note": "Please send a plumber today.", "attach_photo": True},
     )
@@ -448,7 +556,7 @@ def test_auth_login_ai_email_draft_and_smtp_photo_attachment(client: TestClient)
     draft = draft_res.json()
     assert draft["has_attachment"] is True
     assert draft["sender_email"] == "naveen.reporter@gmail.com"
-    assert draft["recipient_email"] == "support@sunrisepg-demo.in"
+    assert draft["recipient_email"] == "owner@vengamambampg.in"
     assert "URGENT" in draft["subject"]
     assert "Please send a plumber today." in draft["body_text"]
 
@@ -477,7 +585,7 @@ def test_auth_login_ai_email_draft_and_smtp_photo_attachment(client: TestClient)
 
     with patch("smtplib.SMTP", FakeSMTP):
         dsp_res = client.post(
-            "/api/tickets/ECO-2048/dispatch",
+            f"/api/tickets/{tid}/dispatch",
             headers={"Authorization": f"Bearer {token}"},
             json={
                 "channel": "email",
@@ -496,7 +604,7 @@ def test_auth_login_ai_email_draft_and_smtp_photo_attachment(client: TestClient)
     assert len(sent_messages) == 1
     msg = sent_messages[0]
     assert "naveen.reporter@gmail.com" in msg["From"]
-    assert msg["To"] == "support@sunrisepg-demo.in"
+    assert msg["To"] == "owner@vengamambampg.in"
     attachments = list(msg.iter_attachments())
     assert len(attachments) == 2
     ctypes = [a.get_content_type() for a in attachments]
@@ -586,23 +694,71 @@ async def test_postgres_sql_translator_and_supabase_storage_fallback(tmp_path, m
 
 @pytest.mark.asyncio
 async def test_resend_sdk_email_dispatch_with_photo_attachment(tmp_path):
-    from db.seed_data import seed_database
+    from db.database import get_connection, init_db, insert_ticket_row
     from services.complaint_dispatcher import dispatch_ticket_complaint
 
     db_file = tmp_path / "resend_test.db"
     upload_dir = tmp_path / "uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
-    await seed_database(db_file)
+    await init_db(db_file)
 
     fake_img = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
     (upload_dir / "leak.jpg").write_bytes(fake_img)
-    from db.database import get_connection
 
     conn = await get_connection(db_file)
     try:
-        await conn.execute(
-            "UPDATE tickets SET photo_url = ? WHERE ticket_id = ?",
-            ("/uploads/leak.jpg", "ECO-2048"),
+        await insert_ticket_row(
+            conn,
+            {
+                "ticket_id": "ECO-1001",
+                "service_sector": "private",
+                "venue_type": "private_hostel_pg",
+                "title": "Water tank overflow at Vengamambam PG",
+                "description": "Rooftop water tank overflowing onto staircase.",
+                "category": "Plumbing / Water",
+                "assigned_authority": "Vengamambam PG Management",
+                "priority": "Urgent",
+                "priority_score": 90,
+                "status": "Contact Resolved",
+                "place_id": "PG-CH-100",
+                "venue_name": "Vengamambam PG",
+                "formatted_address": "OMR, Chennai 600119",
+                "lat": 12.9012,
+                "lng": 80.2279,
+                "official_phone": "+91 98400 12345",
+                "additional_phones_json": "[]",
+                "official_email": "owner@vengamambampg.in",
+                "website_uri": "https://vengamambampg.in",
+                "contact_source": "pg_directory",
+                "ward_name": None,
+                "email_dispatched": 0,
+                "dispatch_timestamp": None,
+                "escalation_portal": "National Consumer Helpline (1915)",
+                "escalation_url": "https://consumerhelpline.gov.in/",
+                "escalation_helpline": "1915",
+                "mailto_link": "mailto:owner@vengamambampg.in",
+                "tel_link": "tel:+919840012345",
+                "dispatch_count": 0,
+                "is_merged": 0,
+                "merged_report_count": 1,
+                "master_ticket_id": "ECO-1001",
+                "resource_type": "water",
+                "estimated_waste_per_hour": 45.0,
+                "eco_unit": "liters",
+                "total_saved_estimate": 0.0,
+                "deadline_iso": "2026-12-06T12:00:00+05:30",
+                "is_breached": 0,
+                "escalation_level": 0,
+                "photo_url": "/uploads/leak.jpg",
+                "proof_photo_url": None,
+                "voice_transcript": None,
+                "reporter_email": "resident@gmail.com",
+                "ai_analysis_json": json.dumps({"triage_mode": "heuristic_fallback"}),
+                "timeline_json": "[]",
+                "created_at": "2026-12-06T08:00:00+05:30",
+                "updated_at": "2026-12-06T08:00:00+05:30",
+                "resolved_at": None,
+            },
         )
         await conn.commit()
     finally:
@@ -615,7 +771,7 @@ async def test_resend_sdk_email_dispatch_with_photo_attachment(tmp_path):
         return {"id": "re_test_12345"}
 
     cfg = Settings(
-        demo_mode=True,
+        demo_mode=False,
         resend_api_key="re_live_mock_key",
         resend_from_email="EcoResolve Alerts <alerts@ecoresolve.in>",
         public_api_base_url="https://api.ecoresolve.example",
@@ -625,7 +781,7 @@ async def test_resend_sdk_email_dispatch_with_photo_attachment(tmp_path):
 
     with patch("resend.Emails.send", side_effect=fake_resend_send):
         dsp = await dispatch_ticket_complaint(
-            ticket_id="ECO-2048",
+            ticket_id="ECO-1001",
             channel="email",
             attach_photo=True,
             upload_dir=upload_dir,
@@ -640,12 +796,12 @@ async def test_resend_sdk_email_dispatch_with_photo_attachment(tmp_path):
     assert len(sent_payloads) == 1
     p = sent_payloads[0]
     assert p["from"] == "EcoResolve Alerts <alerts@ecoresolve.in>"
-    assert p["to"] == ["support@sunrisepg-demo.in"]
+    assert p["to"] == ["owner@vengamambampg.in"]
     assert "https://api.ecoresolve.example/uploads/leak.jpg" in p["html"]
     assert len(p["attachments"]) == 2
     assert p["attachments"][0]["filename"] == "leak.jpg"
     assert p["attachments"][0]["content"] == list(fake_img)
-    assert p["attachments"][1]["filename"] == "ECO-2048-evidence-pack.pdf"
+    assert p["attachments"][1]["filename"] == "ECO-1001-evidence-pack.pdf"
     assert p["attachments"][1]["content_type"] == "application/pdf"
     assert bytes(p["attachments"][1]["content"]).startswith(b"%PDF-")
 
@@ -660,21 +816,35 @@ def test_role_login_venue_shield_and_naac_pdf_export(client: TestClient, monkeyp
         assert r.status_code == 200
         assert r.json()["role"] == role
 
-    # 2. Reputation Shield initial list + Claim Venue
+    # 2. Submit a real private complaint, then claim the venue via Reputation Shield
+    priv_res = client.post(
+        "/api/issues",
+        json={
+            "description": "AC duct leaking water onto dining tables",
+            "venue_name": "Royal Spice Kitchen",
+            "formatted_address": "14 Anna Salai, Guindy, Chennai",
+            "service_sector": "private",
+            "reporter_name": "Arun R",
+            "auto_dispatch": False,
+        },
+    )
+    assert priv_res.status_code == 201
+    created_tid = priv_res.json()["ticket"]["ticket_id"]
+
     shield_before = client.get("/api/venues/shield")
     assert shield_before.status_code == 200
     assert shield_before.json()["total_protected_venues"] == 0
-    assert len(shield_before.json()["unclaimed_private_tickets"]) >= 1
+    assert len(shield_before.json()["unclaimed_private_tickets"]) == 1
 
     claim_res = client.post(
         "/api/venues/claim",
         json={
-            "place_id": "ChIJ_sunrise_pg_guindy",
-            "venue_name": "Sunrise Men's PG & Hostel",
-            "venue_type": "private_hostel_pg",
+            "place_id": "LOC_royal_spice_kitchen",
+            "venue_name": "Royal Spice Kitchen",
+            "venue_type": "restaurant",
             "formatted_address": "14 Anna Salai, Guindy, Chennai",
             "owner_name": "Karthik Sundaram",
-            "owner_email": "owner@sunrisepg-demo.in",
+            "owner_email": "owner@royalspicekitchen.in",
             "owner_phone": "+91 44 2234 5678",
             "private_window_hours": 12,
         },
@@ -683,7 +853,7 @@ def test_role_login_venue_shield_and_naac_pdf_export(client: TestClient, monkeyp
     claimed = claim_res.json()
     assert claimed["verified_badge"] is True
     assert claimed["private_window_hours"] == 12
-    assert any(t["ticket_id"] == "ECO-2048" for t in claimed["shield_tickets"])
+    assert any(t["ticket_id"] == created_tid for t in claimed["shield_tickets"])
 
     shield_after = client.get("/api/venues/shield")
     assert shield_after.status_code == 200
@@ -776,15 +946,10 @@ async def test_supabase_bearer_token_verification_and_my_complaints(client: Test
 
 @pytest.mark.asyncio
 async def test_pg_directory_extract_contact_whatsapp_call_and_evidence_pack_pdf(client: TestClient):
-    # 1. Seeded Aadhya Elite PG in pg_directory
-    pgs_res = client.get("/api/pgs?q=Aadhya")
+    # 1. Fresh DB starts with zero seeded PGs
+    pgs_res = client.get("/api/pgs")
     assert pgs_res.status_code == 200
-    pgs_data = pgs_res.json()
-    assert pgs_data["total"] >= 1
-    aadhya = pgs_data["pgs"][0]
-    assert aadhya["pg_name"] == "Aadhya Elite PG"
-    assert "74060" in (aadhya["primary_phone"] or "")
-    assert len(aadhya["additional_phones"]) >= 2
+    assert pgs_res.json()["total"] == 0
 
     # 2. Extract multiple numbers, email, and WhatsApp links from pasted blogspot URL
     from services.pg_directory_service import extract_contacts_from_url
@@ -835,9 +1000,22 @@ async def test_pg_directory_extract_contact_whatsapp_call_and_evidence_pack_pdf(
     assert vc["contact_source"] == "pg_directory"
     assert len(vc["additional_phones"]) == 1
 
+    # Submit a real issue at the newly saved PG
+    issue_res = client.post(
+        "/api/issues",
+        json={
+            "description": "Bathroom water pipe broken on 2nd floor",
+            "query": "Sri Lakshmi Men's Hostel",
+            "reporter_name": "Karthik",
+            "auto_dispatch": False,
+        },
+    )
+    assert issue_res.status_code == 201
+    tid = issue_res.json()["ticket"]["ticket_id"]
+
     # 4. Multi-channel dispatch: WhatsApp link + Call Dispute + Evidence Pack PDF
     wa_res = client.post(
-        "/api/tickets/ECO-2048/dispatch",
+        f"/api/tickets/{tid}/dispatch",
         json={"channel": "whatsapp", "recipient_phone": "+91 74060 63344"},
     )
     assert wa_res.status_code == 200
@@ -847,13 +1025,13 @@ async def test_pg_directory_extract_contact_whatsapp_call_and_evidence_pack_pdf(
     assert "evidence-pack.pdf" in wa_data["whatsapp_link"]
 
     call_res = client.post(
-        "/api/tickets/ECO-2048/dispatch",
+        f"/api/tickets/{tid}/dispatch",
         json={"channel": "call", "recipient_phone": "+91 74060 63344", "custom_message": "Owner did not pick up"},
     )
     assert call_res.status_code == 200
     assert call_res.json()["delivery_status"] == "call_dispute_logged"
 
-    pdf_res = client.get("/api/tickets/ECO-2048/evidence-pack.pdf")
+    pdf_res = client.get(f"/api/tickets/{tid}/evidence-pack.pdf")
     assert pdf_res.status_code == 200
     assert pdf_res.headers["content-type"].startswith("application/pdf")
     assert pdf_res.content.startswith(b"%PDF-")

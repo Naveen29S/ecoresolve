@@ -105,7 +105,7 @@ class AITriageResult(BaseModel):
     voice_transcript: Optional[str] = None
     bounding_boxes: List[BoundingBoxDetection] = Field(default_factory=list)
     confidence: float = Field(default=0.88, ge=0.0, le=1.0)
-    triage_mode: str = "demo_mode"
+    triage_mode: str = "heuristic_fallback"
 
 
 class TicketResponse(BaseModel):

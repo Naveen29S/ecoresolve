@@ -1,5 +1,5 @@
 """Multimodal AI triage service using Gemini Interactions API (gemini-4-hydrogen),
-optional local YOLO11/Whisper hooks, and deterministic offline demo fallback."""
+optional local YOLO11/Whisper hooks, and rule-based classification fallback."""
 
 from __future__ import annotations
 
@@ -268,7 +268,7 @@ def _deterministic_triage(
         voice_transcript=voice_transcript,
         bounding_boxes=boxes,
         confidence=0.91,
-        triage_mode="yolo11_plus_demo" if local_boxes else "demo_mode",
+        triage_mode="yolo11_plus_fallback" if local_boxes else "heuristic_fallback",
     )
 
 

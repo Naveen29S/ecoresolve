@@ -1,4 +1,4 @@
-"""Google Maps Places API (New) resolver, website contact-email parser, and offline directory fallback."""
+"""Google Maps Places API (New) resolver, website contact-email parser, and verified civic directory."""
 
 from __future__ import annotations
 
@@ -510,18 +510,18 @@ def _resolve_from_directory(
         )
 
     return _build_response_from_fields(
-        place_id=place_id or f"ChIJ_offline_{slug}",
+        place_id=place_id or f"LOC_{slug}",
         venue_name=display_name,
-        formatted_address=f"{display_name}, Chennai, Tamil Nadu 600032",
+        formatted_address=display_name,
         primary_type=venue_type,
         service_sector="private",
         venue_type=venue_type,
         lat=resolved_lat,
         lng=resolved_lng,
-        official_phone="+91 44 2200 1915",
-        official_email=f"support@{slug}.in",
-        website_uri=f"https://{slug}.in",
-        contact_source="offline_heuristic_fallback",
+        official_phone=None,
+        official_email=None,
+        website_uri=None,
+        contact_source="not_found_manual_entry_required",
         assigned_authority=_default_authority(display_name, "private"),
     )
 
@@ -548,8 +548,8 @@ async def resolve_place(
             primary_type="hostel",
             service_sector="private",
             venue_type="private_hostel_pg",
-            lat=12.9012 if "sholinganallur" in pg_match.address.lower() else 13.0067,
-            lng=80.2279 if "sholinganallur" in pg_match.address.lower() else 80.2206,
+            lat=lat if lat is not None else (12.9012 if "sholinganallur" in pg_match.address.lower() else 13.0067),
+            lng=lng if lng is not None else (80.2279 if "sholinganallur" in pg_match.address.lower() else 80.2206),
             official_phone=pg_match.primary_phone,
             additional_phones=pg_match.additional_phones,
             official_email=pg_match.owner_email,

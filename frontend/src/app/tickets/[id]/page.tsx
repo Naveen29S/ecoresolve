@@ -239,7 +239,7 @@ export default function TicketDetailPage() {
                   : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
               }`}
             >
-              {isLive ? "System Online" : "Sample Data"}
+              {isLive ? "System Online" : "Server Offline"}
             </span>
             <ThemeToggle />
             {user ? (
@@ -282,7 +282,7 @@ export default function TicketDetailPage() {
         {!isLive && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200">
             <span>
-              Viewing Sample Data — backend server is not reachable right now. Saving status updates or sending emails requires a live backend.
+              Backend server is not reachable right now. Saving status updates or sending emails requires a live backend connection.
             </span>
             <button
               type="button"

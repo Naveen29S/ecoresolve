@@ -195,7 +195,7 @@ def _as_bool(value: str | None, default: bool = False) -> bool:
 class Settings:
     """Runtime settings read from environment variables."""
 
-    demo_mode: bool = field(default_factory=lambda: _as_bool(os.getenv("DEMO_MODE"), True))
+    demo_mode: bool = field(default_factory=lambda: _as_bool(os.getenv("DEMO_MODE"), False))
     gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip())
     gemini_model: str = field(default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip())
     google_maps_api_key: str = field(default_factory=lambda: os.getenv("GOOGLE_MAPS_API_KEY", "").strip())

@@ -95,6 +95,8 @@ export function formatContactSourceLabel(source: string): string {
     case "official_directory":
     case "official_directory_ward_fallback":
       return "Official City & Campus Directory";
+    case "not_found_manual_entry_required":
+      return "Contact Not Listed Yet";
     default:
       return "Verified Contact Lookup";
   }

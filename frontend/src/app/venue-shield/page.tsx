@@ -183,7 +183,7 @@ export default function VenueShieldPage() {
                   : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
               }`}
             >
-              {isLive ? "Live Shield" : "Preview Mode"}
+              {isLive ? "Live Shield" : "Server Offline"}
             </span>
             <ThemeToggle />
           </div>
@@ -194,7 +194,7 @@ export default function VenueShieldPage() {
         {!isLive && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200">
             <span>
-              Backend server is not connected right now (Preview Mode). Start the backend or wait ~30s for cloud wake-up before activating Reputation Shield.
+              Backend server is not connected right now. Start the backend or wait ~30s for cloud wake-up before activating Reputation Shield.
             </span>
             <button
               type="button"

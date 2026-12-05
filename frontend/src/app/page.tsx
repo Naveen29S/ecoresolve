@@ -160,7 +160,7 @@ export default function CommandCenterPage() {
             {!isLiveBackend && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200">
                 <span>
-                  Showing Sample Data — backend API could not be reached. Start the backend server (or wait ~30s for Render free-tier wake-up) to save updates and send emails.
+                  Backend API could not be reached right now. Start the backend server (or wait ~30s for cloud wake-up) to load live issues and send alerts.
                 </span>
                 <button
                   type="button"

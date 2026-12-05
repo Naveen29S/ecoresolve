@@ -656,7 +656,7 @@ async def dispatch_ticket_complaint(
         elif channel in {"email", "all"} and target_email:
             # 1) User's own SMTP credentials if supplied on login
             # 2) Official Resend SDK (RESEND_API_KEY) for live cloud SaaS HTML email dispatch with photo + PDF
-            # 3) Server SMTP when enabled (SMTP_HOST + DEMO_MODE=false)
+            # 3) Server SMTP when enabled (SMTP_HOST configured)
             # 4) Safe offline dispatch log fallback
             user_smtp_host = sender_session.get("smtp_host") if sender_session else None
             user_smtp_pass = sender_session.get("smtp_password") if sender_session else None
@@ -711,7 +711,7 @@ async def dispatch_ticket_complaint(
                 except Exception as exc:
                     logger.warning("Resend SDK send failed (%s); falling back to SMTP/offline log.", exc)
 
-            if delivery_status not in {"sent_smtp", "sent_resend"} and cfg.smtp_host and not cfg.demo_mode:
+            if delivery_status not in {"sent_smtp", "sent_resend"} and cfg.smtp_host:
                 from_hdr = (
                     f"{resolved_sender_name} via EcoResolve <{cfg.smtp_from}>"
                     if resolved_sender_name

@@ -14,7 +14,6 @@ import {
   Mail,
   Phone,
   ShieldAlert,
-  Sparkles,
   UserCheck,
   UserPlus,
 } from "lucide-react";
@@ -108,41 +107,6 @@ function LoginFormContent() {
       });
       setSuccessMsg(`Signed in as ${session.email} (${session.role}).`);
       setTimeout(() => router.push(destinationForRole(session.role)), 450);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not sign in.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleQuickDemoLogin = async (
-    presetRole: "Citizen / Student" | "PG / Shop Owner" | "Campus / City Officer"
-  ) => {
-    setLoading(true);
-    setError(null);
-    const profiles = {
-      "Citizen / Student": {
-        email: "maya.sharma@gmail.com",
-        name: "Maya Sharma",
-      },
-      "PG / Shop Owner": {
-        email: "owner@sunrisepg-demo.in",
-        name: "Karthik Sundaram",
-      },
-      "Campus / City Officer": {
-        email: "admin@greenvalley-campus.edu.in",
-        name: "Dr. Aravind Nair",
-      },
-    };
-    const chosen = profiles[presetRole];
-    try {
-      const session = await login({
-        email: chosen.email,
-        name: chosen.name,
-        role: presetRole,
-      });
-      setSuccessMsg(`Signed in as ${session.email} (${session.role}).`);
-      setTimeout(() => router.push(destinationForRole(session.role)), 350);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in.");
     } finally {
@@ -430,26 +394,6 @@ function LoginFormContent() {
               </span>
             </button>
           </form>
-
-          <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
-            <p className="mb-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Quick Demo Sign-In (No Password Needed)
-            </p>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {ROLES.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => void handleQuickDemoLogin(r)}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
-                >
-                  <Sparkles className="h-3 w-3 text-blue-500" />
-                  <span>{r}</span>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </main>
     </div>

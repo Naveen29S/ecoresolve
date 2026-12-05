@@ -438,7 +438,7 @@ export default function CampusHotspotMap({
           </div>
         ) : (
           <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
-            No locations match your current filter.
+            No active issue pins yet — real reported locations appear on this map automatically.
           </div>
         )}
       </div>

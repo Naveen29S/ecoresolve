@@ -185,7 +185,17 @@ export default function AnalyticsCharts({ analytics }: AnalyticsChartsProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-              {analytics.department_scorecard.slice(0, 8).map((row) => (
+              {analytics.department_scorecard.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-5 py-6 text-center text-xs text-slate-500 dark:text-slate-400"
+                  >
+                    No department or venue scorecards yet — data populates automatically as real complaints arrive and get resolved.
+                  </td>
+                </tr>
+              ) : (
+                analytics.department_scorecard.slice(0, 8).map((row) => (
                 <tr
                   key={`${row.authority}-${row.service_sector}`}
                   className="transition hover:bg-slate-50/80 dark:hover:bg-slate-800/35"
@@ -227,7 +237,8 @@ export default function AnalyticsCharts({ analytics }: AnalyticsChartsProps) {
                       : "In progress"}
                   </td>
                 </tr>
-              ))}
+                ))
+              )}
             </tbody>
           </table>
         </div>

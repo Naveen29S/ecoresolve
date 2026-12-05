@@ -28,13 +28,13 @@ from db.database import (
     fetch_ticket_by_id,
     fetch_tickets,
     get_connection,
+    init_db,
     insert_report_row,
     insert_ticket_row,
     is_postgres_active,
     next_ticket_id,
     now_ist_iso,
 )
-from db.seed_data import seed_database
 from schemas import (
     AnalyticsResponse,
     AuthSessionResponse,
@@ -111,7 +111,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         application.state.upload_dir.mkdir(parents=True, exist_ok=True)
-        await seed_database(application.state.db_path)
+        await init_db(application.state.db_path)
         yield
 
     app = FastAPI(

@@ -528,7 +528,7 @@ def row_to_ticket(row: Any) -> TicketResponse:
 async def next_ticket_id(conn: aiosqlite.Connection) -> str:
     cursor = await conn.execute("SELECT ticket_id FROM tickets")
     rows = await cursor.fetchall()
-    max_num = 2053
+    max_num = 1000
     for row in rows:
         tid = str(row["ticket_id"])
         if tid.startswith("ECO-"):

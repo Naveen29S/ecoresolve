@@ -21,7 +21,6 @@ import {
   Search,
   Sparkles,
   Upload,
-  Zap,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import CameraCaptureModal from "@/components/CameraCaptureModal";
@@ -38,138 +37,7 @@ import {
   type IssueCreateResponse,
   type PgDirectoryEntry,
   type PlaceResolveResponse,
-  type ServiceSector,
 } from "@/lib/api";
-
-interface DemoPreset {
-  id: string;
-  label: string;
-  sector: ServiceSector;
-  query: string;
-  lat: number;
-  lng: number;
-  description: string;
-  voiceTranscript: string;
-  visualScene: "subway" | "pipe" | "pg_tank" | "restaurant";
-}
-
-const DEMO_PRESETS: DemoPreset[] = [
-  {
-    id: "subway",
-    label: "Public: Flooded Subway Underpass",
-    sector: "public",
-    query: "Guindy Kathipara Pedestrian Subway",
-    lat: 13.0074,
-    lng: 80.2038,
-    description:
-      "Knee-deep stormwater flooding pedestrian subway stairs with exposed pump wiring and blocked drain.",
-    voiceTranscript:
-      "Kathipara pedestrian subway is flooded with water and the sump pump electrical box is sparking.",
-    visualScene: "subway",
-  },
-  {
-    id: "pipe",
-    label: "Public: Campus Block C Pipe Leak",
-    sector: "public",
-    query: "Anna University Guindy Campus - Block C",
-    lat: 13.0109,
-    lng: 80.2354,
-    description:
-      "High-pressure water supply pipe burst near Civil Engineering Block C staircase wasting ~60 liters/hour.",
-    voiceTranscript:
-      "Main water riser pipe near Anna University Block C steps has burst and is flooding the walkway.",
-    visualScene: "pipe",
-  },
-  {
-    id: "pg",
-    label: "Private: PG Overhead Tank Overflow",
-    sector: "private",
-    query: "Sunrise Men's PG & Hostel",
-    lat: 13.0067,
-    lng: 80.2206,
-    description:
-      "Continuous overhead water tank overflow at Sunrise Men's PG wasting 45 liters/hour down the stairwell.",
-    voiceTranscript:
-      "Sunrise PG rooftop tank float valve broke and clean drinking water has been overflowing for hours.",
-    visualScene: "pg_tank",
-  },
-  {
-    id: "restaurant",
-    label: "Private: Restaurant Hygiene Issue",
-    sector: "private",
-    query: "Spice Garden Family Restaurant",
-    lat: 12.9985,
-    lng: 80.2194,
-    description:
-      "Kitchen grease-trap sewage backflow and uncovered waste bin directly beside food-prep counter.",
-    voiceTranscript:
-      "Heavy grease trap overflow and hygiene hazard near Spice Garden kitchen prep area.",
-    visualScene: "restaurant",
-  },
-];
-
-async function generatePresetPhotoFile(preset: DemoPreset): Promise<File> {
-  const canvas = document.createElement("canvas");
-  canvas.width = 640;
-  canvas.height = 400;
-  const ctx = canvas.getContext("2d");
-
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 640, 400);
-    if (preset.sector === "public") {
-      grad.addColorStop(0, "#1e3a8a");
-      grad.addColorStop(1, "#0f172a");
-    } else {
-      grad.addColorStop(0, "#065f46");
-      grad.addColorStop(1, "#0f172a");
-    }
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 640, 400);
-
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-    for (let x = 0; x < 640; x += 40) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, 400);
-      ctx.stroke();
-    }
-    for (let y = 0; y < 400; y += 40) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(640, y);
-      ctx.stroke();
-    }
-
-    ctx.fillStyle =
-      preset.visualScene === "restaurant"
-        ? "rgba(244, 63, 94, 0.28)"
-        : "rgba(34, 211, 238, 0.28)";
-    ctx.fillRect(110, 120, 420, 190);
-    ctx.strokeStyle =
-      preset.visualScene === "restaurant" ? "#fb7185" : "#22d3ee";
-    ctx.lineWidth = 3;
-    ctx.strokeRect(110, 120, 420, 190);
-
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "bold 20px sans-serif";
-    ctx.fillText(preset.label, 32, 48);
-    ctx.fillStyle = "#cbd5e1";
-    ctx.font = "14px sans-serif";
-    ctx.fillText(preset.query, 32, 76);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 16px sans-serif";
-    ctx.fillText("Sample Photo Attached · Location Included", 150, 222);
-  }
-
-  const blob = await new Promise<Blob>((resolve) =>
-    canvas.toBlob(
-      (b) => resolve(b || new Blob(["demo"], { type: "image/jpeg" })),
-      "image/jpeg",
-      0.9
-    )
-  );
-  return new File([blob], `${preset.id}_evidence.jpg`, { type: "image/jpeg" });
-}
 
 export default function PhotoTriageForm() {
   const { user } = useAuth();
@@ -301,19 +169,6 @@ export default function PhotoTriageForm() {
     }
   };
 
-  const handleApplyPreset = async (preset: DemoPreset) => {
-    setSubmissionResult(null);
-    setSubmitError(null);
-    setPlaceQuery(preset.query);
-    setDescription(preset.description);
-    setVoiceTranscript(preset.voiceTranscript);
-    setBoundingBoxes([]);
-
-    const file = await generatePresetPhotoFile(preset);
-    handlePhotoSelect(file);
-    await handleLookupPlace(preset.query, preset.lat, preset.lng);
-  };
-
   const startRecording = async () => {
     setVoiceNotice(null);
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
@@ -423,42 +278,6 @@ export default function PhotoTriageForm() {
 
   return (
     <div className="space-y-6">
-      {/* 4 Quick Sample Presets */}
-      <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-sm shadow-slate-200/60 dark:border-slate-800/90 dark:bg-slate-900/80 dark:shadow-black/25">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-amber-500" />
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-              Try a One-Click Sample Issue
-            </h2>
-          </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            Fills in sample photo, voice summary, and verified venue contact
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {DEMO_PRESETS.map((preset) => {
-            const isPublic = preset.sector === "public";
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => void handleApplyPreset(preset)}
-                className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left text-xs font-semibold transition ${
-                  isPublic
-                    ? "border-blue-200 bg-blue-50/80 text-blue-800 hover:border-blue-300 hover:bg-blue-100/70 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200 dark:hover:bg-blue-500/20"
-                    : "border-emerald-200 bg-emerald-50/80 text-emerald-800 hover:border-emerald-300 hover:bg-emerald-100/70 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
-                }`}
-              >
-                <span className="line-clamp-2">{preset.label}</span>
-                <Zap className="h-3.5 w-3.5 shrink-0 opacity-80" />
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left 7 Cols */}
         <div className="space-y-5 lg:col-span-7">
@@ -524,26 +343,28 @@ export default function PhotoTriageForm() {
               </button>
             </div>
 
-            <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
-              {[
-                ...(savedPgs.slice(0, 2).map((pg) => pg.pg_name)),
-                "Phoenix Marketcity Mall",
-                "FreshMart Express Supermarket",
-                "Rajiv Gandhi Government General Hospital",
-              ].map((sample) => (
-                <button
-                  key={sample}
-                  type="button"
-                  onClick={() => {
-                    setPlaceQuery(sample);
-                    void handleLookupPlace(sample);
-                  }}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-slate-200"
-                >
-                  {sample}
-                </button>
-              ))}
-            </div>
+            {savedPgs.length > 0 ? (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-slate-500 dark:text-slate-400">Saved PGs:</span>
+                {savedPgs.slice(0, 5).map((pg) => (
+                  <button
+                    key={pg.id}
+                    type="button"
+                    onClick={() => {
+                      setPlaceQuery(pg.pg_name);
+                      void handleLookupPlace(pg.pg_name);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-slate-200"
+                  >
+                    {pg.pg_name}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                Search any place via Google Maps / civic directory, tap &ldquo;Use My Location&rdquo;, or click &ldquo;+ Add PG / Hostel Manually&rdquo; to save owner numbers &amp; email.
+              </p>
+            )}
           </div>
 
           {/* Step 2: Photo Upload */}
@@ -726,12 +547,18 @@ export default function PhotoTriageForm() {
                 </span>
                 <span
                   className={`text-[11px] font-semibold ${
-                    placeLive
-                      ? "text-emerald-700 dark:text-emerald-300"
-                      : "text-amber-700 dark:text-amber-300"
+                    resolvedPlace.venue_contact.contact_source ===
+                    "not_found_manual_entry_required"
+                      ? "text-amber-700 dark:text-amber-300"
+                      : "text-emerald-700 dark:text-emerald-300"
                   }`}
                 >
-                  {placeLive ? "Verified Contact" : "Directory Match"}
+                  {resolvedPlace.venue_contact.contact_source ===
+                  "not_found_manual_entry_required"
+                    ? "Add PG / Owner Contact"
+                    : placeLive
+                    ? "Verified Contact"
+                    : "Directory Match"}
                 </span>
               </div>
               <ContactDispatchCard
@@ -755,8 +582,8 @@ export default function PhotoTriageForm() {
                 No Place Selected Yet
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                Pick a sample issue above, search a venue name, or tap &ldquo;Use My
-                Location&rdquo; to automatically look up the right phone number, email,
+                Search any venue, PG/hostel, campus building, or street above, or tap
+                &ldquo;Use My Location&rdquo; to look up its phone number, official email,
                 and government helpdesk.
               </p>
             </div>

@@ -253,11 +253,24 @@ export default function TicketQueue({
         {filteredTickets.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
             <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-              No matching issues found
+              {tickets.length === 0
+                ? "No real complaints reported yet"
+                : "No matching issues found"}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
-              Try clearing your search or switching place filters.
+            <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
+              {tickets.length === 0
+                ? "Submit the first real public or private venue complaint — EcoResolve will triage it, combine duplicates, and route alerts to the real authority."
+                : "Try clearing your search or switching place filters."}
             </p>
+            {tickets.length === 0 && (
+              <Link
+                href="/report"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-110"
+              >
+                <span>Report First Real Issue</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
           </div>
         ) : (
           filteredTickets.map((ticket) => {
