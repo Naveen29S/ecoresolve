@@ -1,0 +1,104 @@
+import type { TicketStatus } from "@/lib/api";
+
+const READABLE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true,
+  timeZone: "Asia/Kolkata",
+});
+
+export function formatReadableDateTime(dateInput?: string | null): string {
+  if (!dateInput) return "Just now";
+  const parsed = new Date(dateInput);
+  if (Number.isNaN(parsed.getTime())) return dateInput;
+  return READABLE_FORMATTER.format(parsed);
+}
+
+export function formatStatusLabel(status: TicketStatus | string): string {
+  switch (status) {
+    case "Reported":
+      return "Received";
+    case "Contact Resolved":
+      return "Contact Found";
+    case "Dispatched":
+      return "Notice Sent";
+    case "Assigned":
+      return "Team Assigned";
+    case "In Progress":
+      return "Being Fixed";
+    case "Resolved":
+      return "Fixed";
+    case "Verified":
+      return "Verified Fixed";
+    case "Escalated":
+      return "Escalated";
+    default:
+      return status;
+  }
+}
+
+export function formatStageLabel(stage: string): string {
+  switch (stage) {
+    case "Duplicate Merged":
+      return "More Reports Combined";
+    default:
+      return formatStatusLabel(stage);
+  }
+}
+
+export function formatVenueTypeLabel(venueType: string): string {
+  const map: Record<string, string> = {
+    public_university: "Public University",
+    public_school: "Government School",
+    public_hospital: "Government Hospital",
+    public_subway: "Pedestrian Subway",
+    public_road: "Public Street / Road",
+    public_building: "Government Office",
+    public_park: "Public Park",
+    private_hostel_pg: "Private Hostel / PG",
+    private_campus: "Private Campus",
+    shopping_mall: "Shopping Mall",
+    restaurant: "Restaurant",
+    cafe: "Cafe / Bakery",
+    supermarket: "Supermarket",
+    party_hall: "Party / Banquet Hall",
+    retail_dress_shop: "Retail Store",
+    private_clinic: "Private Clinic",
+    private_venue: "Private Business",
+  };
+  return map[venueType] || venueType.replaceAll("_", " ");
+}
+
+export function formatContactSourceLabel(source: string): string {
+  switch (source) {
+    case "google_places_and_website_parser":
+      return "Verified via Maps & Venue Website";
+    case "google_places_and_ward_directory":
+      return "Verified via Maps & City Directory";
+    case "google_places_domain_fallback":
+      return "Matched via Venue Website";
+    case "official_directory":
+    case "official_directory_ward_fallback":
+      return "Official City & Campus Directory";
+    default:
+      return "Verified Contact Lookup";
+  }
+}
+
+export function formatNotificationTitle(title: string): string {
+  return title
+    .replace(/\bSLA Breached\b/gi, "Overdue")
+    .replace(/\bSLA\b/gi, "Target Time")
+    .replace(/\bDispatched\b/gi, "Sent")
+    .replace(/\bECO-/g, "#ECO-");
+}
+
+export function formatNotificationMessage(msg: string): string {
+  return msg
+    .replace(/\bbreached its 2h Critical SLA\b/gi, "missed its 2-hour fix deadline")
+    .replace(/\bbreached SLA\b/gi, "missed its fix deadline")
+    .replace(/\bSLA\b/gi, "target time")
+    .replace(/\bdispatched\b/gi, "notified");
+}

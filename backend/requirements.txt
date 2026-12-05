@@ -1,0 +1,18 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+python-dotenv>=1.0.1
+python-multipart>=0.0.12
+aiosqlite>=0.20.0
+asyncpg>=0.30.0
+httpx>=0.27.2
+beautifulsoup4>=4.12.3
+google-genai>=3.2.0
+resend>=2.0.0
+fpdf2>=2.8.0
+pytest>=8.3.0
+pytest-asyncio>=0.24.0
+
+# Optional local vision & voice dependencies (enable via ENABLE_LOCAL_YOLO / ENABLE_LOCAL_WHISPER):
+# ultralytics>=8.3.0
+# faster-whisper>=1.0.3

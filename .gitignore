@@ -1,0 +1,35 @@
+# Environment secrets (keep .env.example files tracked)
+.env
+.env.local
+.env.*.local
+!.env.example
+!frontend/.env.example
+
+# Python virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+
+# Local SQLite database & runtime uploads
+backend/db/*.db
+*.sqlite
+*.sqlite3
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Next.js / Node dependencies & build output
+node_modules/
+frontend/node_modules/
+.next/
+frontend/.next/
+frontend/out/
+*.tsbuildinfo
+
+# OS / IDE metadata
+.DS_Store
+Thumbs.db
