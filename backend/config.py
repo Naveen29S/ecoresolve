@@ -14,8 +14,26 @@ BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_DIR.parent
 
 # Load .env from project root or backend directory if present
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-load_dotenv(BACKEND_DIR / ".env", override=False)
+_ENV_FILES = (PROJECT_ROOT / ".env", BACKEND_DIR / ".env")
+_ENV_MTIMES: Dict[Path, float] = {}
+
+
+def _refresh_dotenv_if_changed(override: bool = True) -> None:
+    """Reload .env files automatically if created or edited after startup."""
+    for env_path in _ENV_FILES:
+        if not env_path.exists():
+            continue
+        try:
+            mtime = env_path.stat().st_mtime
+        except OSError:
+            continue
+        prev = _ENV_MTIMES.get(env_path)
+        if prev is None or mtime > prev:
+            load_dotenv(env_path, override=override if prev is not None else False)
+            _ENV_MTIMES[env_path] = mtime
+
+
+_refresh_dotenv_if_changed(override=False)
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -259,6 +277,7 @@ class Settings:
 
 def get_settings() -> Settings:
     """Return fresh settings reflecting current environment variables."""
+    _refresh_dotenv_if_changed(override=True)
     return Settings()
 
 

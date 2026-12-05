@@ -170,6 +170,11 @@ export default function PhotoTriageForm() {
       if ((options?.forceUpdateQuery || !placeQuery.trim()) && res.data.venue_name) {
         setPlaceQuery(res.data.venue_name);
       }
+      if (lat !== undefined && lng !== undefined) {
+        setLocationStatus(
+          `Location found: ${res.data.venue_name} (${res.data.lat.toFixed(4)}, ${res.data.lng.toFixed(4)})`
+        );
+      }
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Could not find this location");
     } finally {
@@ -216,17 +221,31 @@ export default function PhotoTriageForm() {
     };
 
     if (typeof navigator !== "undefined" && navigator.geolocation) {
+      let settled = false;
+      const safetyTimer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          void runNetworkGeolocateFallback("Device GPS took too long.");
+        }
+      }, 9500);
+
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(safetyTimer);
           const lat = Number(pos.coords.latitude.toFixed(6));
           const lng = Number(pos.coords.longitude.toFixed(6));
-          setLocationStatus(`Device GPS detected (${lat.toFixed(4)}, ${lng.toFixed(4)}) — looking up nearby Google Maps places...`);
+          setLocationStatus(`Device GPS detected (${lat.toFixed(4)}, ${lng.toFixed(4)}) — looking up address...`);
           void handleLookupPlace("", lat, lng, {
             forceUpdateQuery: true,
             bypassCache: true,
           });
         },
         (geoErr) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(safetyTimer);
           const reason =
             geoErr.code === 1
               ? "Browser location permission was blocked."
@@ -235,7 +254,7 @@ export default function PhotoTriageForm() {
               : "Device GPS is unavailable.";
           void runNetworkGeolocateFallback(reason);
         },
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+        { enableHighAccuracy: true, timeout: 8500, maximumAge: 60000 }
       );
     } else {
       void runNetworkGeolocateFallback("Device geolocation is not supported in this browser.");
