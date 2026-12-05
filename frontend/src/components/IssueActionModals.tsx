@@ -294,12 +294,14 @@ export function ResolveIssueModal({
   const [proofPreview, setProofPreview] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!isOpen || !ticket) return null;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
       let updated: Ticket;
       if (proofFile) {
@@ -318,6 +320,8 @@ export function ResolveIssueModal({
       }
       if (onUpdated) onUpdated(updated);
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update issue status.");
     } finally {
       setBusy(false);
     }
@@ -429,6 +433,12 @@ export function ResolveIssueModal({
               )}
             </div>
 
+            {error && (
+              <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                {error}
+              </p>
+            )}
+
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -443,7 +453,7 @@ export function ResolveIssueModal({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>Save as {formatStatusLabel(status)}</span>
+                <span>{busy ? "Updating..." : `Save as ${formatStatusLabel(status)}`}</span>
               </button>
             </div>
           </form>

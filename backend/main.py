@@ -16,7 +16,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from config import get_settings, resolve_escalation_channel
@@ -136,11 +136,18 @@ def create_app(
                 ]
             )
         ),
-        allow_origin_regex=r"^https://[a-zA-Z0-9-]+\.vercel\.app$",
+        allow_origin_regex=r"^https://([a-zA-Z0-9-]+\.)*(vercel\.app|onrender\.com)$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception):
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Server error: {str(exc)[:220]}"},
+        )
 
     app.mount("/uploads", StaticFiles(directory=str(resolved_upload_dir)), name="uploads")
 

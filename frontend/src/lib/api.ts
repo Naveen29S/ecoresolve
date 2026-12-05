@@ -326,8 +326,40 @@ export interface TicketDetailResponse {
   reports: Record<string, unknown>[];
 }
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "http://localhost:8000";
+const rawApiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+const normalizedApiBase =
+  rawApiBase && !/^https?:\/\//i.test(rawApiBase)
+    ? `https://${rawApiBase}`
+    : rawApiBase;
+
+export const API_BASE_URL = (
+  normalizedApiBase || "http://localhost:8000"
+).replace(/\/$/, "");
+
+async function apiRequest(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    const isNetwork =
+      err instanceof TypeError ||
+      (err instanceof Error && /failed to fetch|networkerror|load failed/i.test(err.message));
+    if (isNetwork) {
+      throw new Error(
+        `Cannot reach server (${API_BASE_URL}). Check that the backend is running, or wait 20–30s if Render free tier is waking up.`
+      );
+    }
+    throw err instanceof Error ? err : new Error("Network request failed.");
+  }
+}
+
+export async function checkBackendHealth(): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/health`, { cache: "no-store" });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
 export function buildMediaUrl(path?: string | null): string | null {
   if (!path) return null;
@@ -1190,7 +1222,7 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
 }
 
 export async function loginUser(payload: LoginPayload): Promise<AuthSession> {
-  const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
+  const res = await apiRequest(`${API_BASE_URL}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -1242,7 +1274,7 @@ export async function attachTicketPhoto(
 ): Promise<Ticket> {
   const form = new FormData();
   form.append("photo", file);
-  const res = await fetch(`${API_BASE_URL}/api/tickets/${ticketId}/attach-photo`, {
+  const res = await apiRequest(`${API_BASE_URL}/api/tickets/${ticketId}/attach-photo`, {
     method: "POST",
     headers: authHeaders(),
     body: form,
@@ -1255,7 +1287,7 @@ export async function draftComplaintEmail(
   ticketId: string,
   payload?: { tone?: "formal" | "urgent" | "follow_up"; custom_note?: string; attach_photo?: boolean }
 ): Promise<EmailDraftResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/tickets/${ticketId}/draft-email`, {
+  const res = await apiRequest(`${API_BASE_URL}/api/tickets/${ticketId}/draft-email`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload || { tone: "formal", attach_photo: true }),
@@ -1268,7 +1300,7 @@ export async function submitIssue(
   payload: FormData | Record<string, unknown>
 ): Promise<IssueCreateResponse> {
   const isForm = typeof FormData !== "undefined" && payload instanceof FormData;
-  const res = await fetch(`${API_BASE_URL}/api/issues`, {
+  const res = await apiRequest(`${API_BASE_URL}/api/issues`, {
     method: "POST",
     headers: isForm ? authHeaders() : authHeaders({ "Content-Type": "application/json" }),
     body: isForm ? payload : JSON.stringify(payload),
@@ -1398,12 +1430,15 @@ export async function dispatchTicket(
     sender_name?: string;
   }
 ): Promise<DispatchRecord> {
-  const res = await fetch(`${API_BASE_URL}/api/tickets/${ticketId}/dispatch`, {
+  const res = await apiRequest(`${API_BASE_URL}/api/tickets/${ticketId}/dispatch`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`Dispatch failed (${res.status})`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `Dispatch failed (${res.status})` }));
+    throw new Error(err.detail || `Dispatch failed (${res.status})`);
+  }
   return res.json();
 }
 
@@ -1412,12 +1447,15 @@ export async function updateTicketStatus(
   payload: FormData | { status: TicketStatus; note?: string; actor?: string; proof_photo_url?: string }
 ): Promise<Ticket> {
   const isForm = typeof FormData !== "undefined" && payload instanceof FormData;
-  const res = await fetch(`${API_BASE_URL}/api/tickets/${ticketId}/status`, {
+  const res = await apiRequest(`${API_BASE_URL}/api/tickets/${ticketId}/status`, {
     method: "PATCH",
     headers: isForm ? authHeaders() : authHeaders({ "Content-Type": "application/json" }),
     body: isForm ? payload : JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`Status update failed (${res.status})`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `Status update failed (${res.status})` }));
+    throw new Error(err.detail || `Status update failed (${res.status})`);
+  }
   return res.json();
 }
 
@@ -1482,7 +1520,7 @@ export async function fetchVenueShield(): Promise<{
 export async function claimVenue(
   payload: ClaimVenuePayload
 ): Promise<ClaimedVenueEntry> {
-  const res = await fetch(`${API_BASE_URL}/api/venues/claim`, {
+  const res = await apiRequest(`${API_BASE_URL}/api/venues/claim`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
@@ -1612,7 +1650,7 @@ export async function fetchPgs(q?: string): Promise<ApiResult<{ pgs: PgDirectory
 }
 
 export async function createPg(payload: PgCreatePayload): Promise<PgDirectoryEntry> {
-  const res = await fetch(`${API_BASE_URL}/api/pgs`, {
+  const res = await apiRequest(`${API_BASE_URL}/api/pgs`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
@@ -1625,7 +1663,7 @@ export async function createPg(payload: PgCreatePayload): Promise<PgDirectoryEnt
 }
 
 export async function extractPgContacts(url: string): Promise<ExtractContactResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/pgs/extract-contact`, {
+  const res = await apiRequest(`${API_BASE_URL}/api/pgs/extract-contact`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ url }),

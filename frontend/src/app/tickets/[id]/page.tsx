@@ -73,6 +73,8 @@ export default function TicketDetailPage() {
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
 
   // Feature Modals
   const [emailModalOpen, setEmailModalOpen] = useState(false);
@@ -127,6 +129,8 @@ export default function TicketDetailPage() {
     if (!ticket) return;
     setBusyAction("status");
     setActionFeedback(null);
+    setStatusFeedback(null);
+    setStatusError(null);
     try {
       let updated: Ticket;
       if (proofFile) {
@@ -144,16 +148,17 @@ export default function TicketDetailPage() {
         });
       }
       setTicket(updated);
-      setActionFeedback(
-        `Issue #${updated.ticket_id} marked as ${formatStatusLabel(updated.status)}. Saved: ${updated.eco_impact.total_saved_estimate} ${updated.eco_impact.unit}.`
-      );
+      const msg = `Issue #${updated.ticket_id} marked as ${formatStatusLabel(updated.status)}. Saved: ${updated.eco_impact.total_saved_estimate} ${updated.eco_impact.unit === "none" ? "" : updated.eco_impact.unit}.`;
+      setActionFeedback(msg);
+      setStatusFeedback(msg);
       await loadTicket();
     } catch (err) {
-      setActionFeedback(
+      const errMsg =
         err instanceof Error
-          ? `Update requires the live backend service (${err.message}).`
-          : "Could not update status."
-      );
+          ? err.message
+          : "Could not save status update.";
+      setStatusError(errMsg);
+      setActionFeedback(errMsg);
     } finally {
       setBusyAction(null);
     }
@@ -234,7 +239,7 @@ export default function TicketDetailPage() {
                   : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
               }`}
             >
-              {isLive ? "Live Updates" : "Sample Data"}
+              {isLive ? "System Online" : "Sample Data"}
             </span>
             <ThemeToggle />
             {user ? (
@@ -274,6 +279,20 @@ export default function TicketDetailPage() {
       </header>
 
       <main className="mx-auto max-w-[1360px] space-y-6 px-4 py-6 sm:px-6">
+        {!isLive && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200">
+            <span>
+              Viewing Sample Data — backend server is not reachable right now. Saving status updates or sending emails requires a live backend.
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadTicket()}
+              className="rounded-xl bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+            >
+              Reconnect to Server
+            </button>
+          </div>
+        )}
         {actionFeedback && (
           <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-950/35 dark:text-emerald-200">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -625,14 +644,30 @@ export default function TicketDetailPage() {
                   disabled={busyAction === "status"}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {busyAction === "status" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
                   <span>
                     {busyAction === "status"
-                      ? "Saving..."
+                      ? "Saving Update & Photo..."
                       : `Mark ${formatStatusLabel(nextStatus)}`}
                   </span>
                 </button>
               </div>
+
+              {statusError && (
+                <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-200">
+                  {statusError}
+                </p>
+              )}
+              {statusFeedback && (
+                <p className="mt-3 flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-200">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{statusFeedback}</span>
+                </p>
+              )}
             </form>
 
             {/* Evidence Photos */}

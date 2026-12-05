@@ -157,6 +157,20 @@ export default function CommandCenterPage() {
           </div>
         ) : (
           <>
+            {!isLiveBackend && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200">
+                <span>
+                  Showing Sample Data — backend API could not be reached. Start the backend server (or wait ~30s for Render free-tier wake-up) to save updates and send emails.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadDashboard(sector, true)}
+                  className="rounded-xl bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+                >
+                  Reconnect Server
+                </button>
+              </div>
+            )}
             {/* Quick SaaS Operations & Audit Bar */}
             <section className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200/90 bg-white px-5 py-3.5 shadow-sm shadow-slate-200/60 dark:border-slate-800/90 dark:bg-slate-900/80 dark:shadow-black/25">
               <div>

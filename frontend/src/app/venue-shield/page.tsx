@@ -191,6 +191,20 @@ export default function VenueShieldPage() {
       </header>
 
       <main className="mx-auto max-w-[1320px] space-y-6 px-4 py-6 sm:px-6">
+        {!isLive && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200">
+            <span>
+              Backend server is not connected right now (Preview Mode). Start the backend or wait ~30s for cloud wake-up before activating Reputation Shield.
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadShield()}
+              className="rounded-xl bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+            >
+              Retry Connection
+            </button>
+          </div>
+        )}
         {/* Top Metrics Banner */}
         <section className="grid grid-cols-1 gap-4 md:grid-cols-12">
           <div className="rounded-3xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50 to-white p-6 shadow-sm md:col-span-6 dark:border-emerald-500/30 dark:from-emerald-950/40 dark:to-slate-900">
